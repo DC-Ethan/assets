@@ -1,7 +1,7 @@
 {
   "app": "asset-plan-prices",
   "note": "Public market quotes only. This file contains no holdings.",
-  "fetchedAt": "2026-12-04T00:49:09.182Z",
+  "fetchedAt": "2026-12-04T02:36:34.364Z",
   "quotes": {
     "USD/CNY": {
       "price": 6.673478,
@@ -21,17 +21,17 @@
       "asOf": "2026-12-03T16:10:00.000-0500"
     },
     "BTC": {
-      "price": 53012,
+      "price": 52103,
       "source": "coingecko",
       "currency": "USD",
-      "asOf": "2026-12-04T00:49:09.182Z"
+      "asOf": "2026-12-04T02:36:34.364Z"
     },
     "AU9999": {
-      "price": 796,
+      "price": 794.03,
       "source": "sge",
       "currency": "CNY",
       "unit": "g",
-      "asOf": "2026-12-04T00:49:09.182Z"
+      "asOf": "2026-12-04T02:36:34.364Z"
     }
   },
   "errors": []
