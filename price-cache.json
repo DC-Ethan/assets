@@ -1,37 +1,25 @@
 {
   "app": "asset-plan-prices",
   "note": "Public market quotes only. This file contains no holdings.",
-  "fetchedAt": "2026-12-04T02:36:34.364Z",
+  "fetchedAt": "2026-12-05T12:46:45.252Z",
   "quotes": {
     "USD/CNY": {
-      "price": 6.673478,
+      "price": 6.68063,
       "source": "open.er-api.com",
-      "asOf": "Fri, 04 Dec 2026 00:02:32 +0000"
-    },
-    "VOO": {
-      "price": 679.48,
-      "source": "cnbc",
-      "currency": "USD",
-      "asOf": "2026-12-03T16:10:00.000-0500"
-    },
-    "SGOV": {
-      "price": 100.44,
-      "source": "cnbc",
-      "currency": "USD",
-      "asOf": "2026-12-03T16:10:00.000-0500"
+      "asOf": "Sat, 05 Dec 2026 00:02:31 +0000"
     },
     "BTC": {
-      "price": 52103,
+      "price": 42450,
       "source": "coingecko",
       "currency": "USD",
-      "asOf": "2026-12-04T02:36:34.364Z"
+      "asOf": "2026-12-05T12:46:45.252Z"
     },
     "AU9999": {
-      "price": 794.03,
+      "price": 777,
       "source": "sge",
       "currency": "CNY",
       "unit": "g",
-      "asOf": "2026-12-04T02:36:34.364Z"
+      "asOf": "2026-12-05T12:46:45.252Z"
     }
   },
   "errors": []

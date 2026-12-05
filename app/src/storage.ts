@@ -1,0 +1,83 @@
+import { isEnvelope } from "./domain/io.ts";
+import { migrateDoc } from "./domain/plan.ts";
+import { STORAGE_DOC_KEY, STORAGE_META_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
+import { idbGet, idbSet } from "./idb.ts";
+
+export async function loadEnvelope(): Promise<Envelope | null> {
+  let fromDb: Envelope | null = null;
+  let fromLocal: Envelope | null = null;
+  try {
+    const stored = await idbGet<unknown>("doc");
+    if (isEnvelope(stored)) fromDb = stored;
+  } catch {
+    fromDb = null;
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_DOC_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (isEnvelope(parsed)) fromLocal = parsed;
+    }
+  } catch {
+    fromLocal = null;
+  }
+  if (fromDb && fromLocal) return fromDb.savedAt >= fromLocal.savedAt ? fromDb : fromLocal;
+  return fromDb ?? fromLocal;
+}
+
+let saveChain: Promise<void> = Promise.resolve();
+
+export function saveEnvelope(doc: Doc): Promise<void> {
+  const envelope: Envelope = { doc, savedAt: Date.now() };
+  const run = saveChain.then(async () => {
+    let dbOk = false;
+    try {
+      await idbSet("doc", envelope);
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+    try {
+      localStorage.setItem(STORAGE_DOC_KEY, JSON.stringify(envelope));
+    } catch (error) {
+      if (!dbOk) throw error instanceof Error ? error : new Error("无法写入本机存储");
+    }
+  });
+  saveChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+export async function loadMeta(): Promise<Meta> {
+  try {
+    const raw = localStorage.getItem(STORAGE_META_KEY);
+    if (raw) return JSON.parse(raw) as Meta;
+  } catch {
+    /* fall through to IndexedDB */
+  }
+  try {
+    return (await idbGet<Meta>("meta")) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveMeta(meta: Meta): Promise<void> {
+  try {
+    localStorage.setItem(STORAGE_META_KEY, JSON.stringify(meta));
+  } catch {
+    /* the database mirror still counts */
+  }
+  try {
+    await idbSet("meta", meta);
+  } catch {
+    /* meta is optional */
+  }
+}
+
+export async function loadMigrated(): Promise<Doc | null> {
+  const envelope = await loadEnvelope();
+  return envelope ? migrateDoc(envelope.doc) : null;
+}
