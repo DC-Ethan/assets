@@ -219,7 +219,7 @@ function CategoryCard({ id, onHistory }: { id: string; onHistory: () => void }) 
   );
 }
 
-function TransferSheet({ onClose }: { onClose: () => void }) {
+export function TransferSheet({ onClose }: { onClose: () => void }) {
   const { doc, transfer } = usePlan();
   const [fromId, setFromId] = useState(doc.plan.holds[0]?.id ?? "");
   const [toId, setToId] = useState(doc.plan.holds[1]?.id ?? doc.plan.holds[0]?.id ?? "");
@@ -288,6 +288,24 @@ function TransferSheet({ onClose }: { onClose: () => void }) {
           <Button type="submit" size="block">记下两笔</Button>
         </div>
       </form>
+    </div>
+  );
+}
+
+export function CategoryEditor() {
+  const { doc, addCat, editPlan } = usePlan();
+  const [history, setHistory] = useState<{ mode: "hold" | "cat"; id: string } | null>(null);
+  return (
+    <div className="space-y-3">
+      <Segmented label="目标方式" value={doc.plan.mode} onChange={(mode) => editPlan((plan) => ({ ...plan, mode }))} options={[{ value: "pct", label: "按比例" }, { value: "amt", label: "按金额" }]} />
+      <p className="text-xs leading-5 text-muted">{doc.plan.mode === "pct" ? "目标是总资产的百分比。两种数字都会留下，切换时不会清掉。" : "目标金额使用各类别自己的币种，显示时换成当前币种。"}</p>
+      <Button size="block" onClick={addCat}>添加类别</Button>
+      {doc.plan.cats.length === 0 ? (
+        <p className="rounded-2xl border border-dashed border-line px-4 py-6 text-sm leading-6 text-muted">还没有类别。改名时，使用这个名字的持仓会一起改。</p>
+      ) : (
+        doc.plan.cats.map((cat) => <CategoryCard key={cat.id} id={cat.id} onHistory={() => setHistory({ mode: "cat", id: cat.id })} />)
+      )}
+      {history ? <HistorySheet mode={history.mode} id={history.id} onClose={() => setHistory(null)} /> : null}
     </div>
   );
 }

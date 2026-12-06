@@ -1,6 +1,7 @@
 import { money, num } from "../domain/money.ts";
 import { HORIZONS, project } from "../domain/summary.ts";
 import { usePlan } from "../plan-context.tsx";
+import { CategoryEditor } from "./holdings.tsx";
 import { Field, Segmented, TextInput } from "./bits.tsx";
 
 function actionText(action: string, amount: number | null, cur: "USD" | "CNY"): string {
@@ -80,7 +81,12 @@ export function Rebalance() {
             })}
           </ul>
         )}
-        <p className="mt-3 text-xs leading-5 text-muted">假设每月末投入，年化收益率换算成月复利。这只是一条情景。</p>
+        <p className="mt-3 text-xs leading-5 text-muted">假设每月末投入。月利率 = (1 + 年化收益率 / 100) ^ (1 / 12) − 1。这只是一条情景。</p>
+      </section>
+      <section>
+        <h2 className="text-sm font-medium text-pine">类别目标</h2>
+        <p className="mt-1 mb-3 text-sm leading-6 text-muted">持仓靠类别名字归到这里。上限只在超出时给出可减金额。</p>
+        <CategoryEditor />
       </section>
     </div>
   );

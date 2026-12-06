@@ -1,52 +1,66 @@
 import { useEffect, useState } from "react";
 import { priceIsStale } from "../domain/money.ts";
 import type { Cur } from "../domain/types.ts";
-import { PlanProvider, usePlan, type AskOptions } from "../plan-context.tsx";
+import { PlanProvider, usePlan, type AskOptions, type ViewId } from "../plan-context.tsx";
 import { subscribeUpdate } from "../pwa.ts";
+import { AssetDrawer } from "./drawer.tsx";
 import { Button } from "./bits.tsx";
+import { CashPage, CryptoPage, OtherPage, UsPage } from "./positions.tsx";
 import { DataPage } from "./data.tsx";
-import { Holdings } from "./holdings.tsx";
+import { InsurancePage } from "./insurance.tsx";
 import { Overview } from "./overview.tsx";
 import { Rebalance } from "./rebalance.tsx";
+import { EyeButton } from "./show.tsx";
 
-const NAV = [
-  { id: "overview" as const, label: "总览" },
-  { id: "holdings" as const, label: "持仓" },
-  { id: "rebalance" as const, label: "调整" },
-  { id: "data" as const, label: "数据" },
+const NAV: { id: ViewId; label: string; mobile?: boolean }[] = [
+  { id: "overview", label: "总览", mobile: true },
+  { id: "us", label: "美股", mobile: true },
+  { id: "crypto", label: "加密", mobile: true },
+  { id: "cash", label: "现金", mobile: true },
+  { id: "insurance", label: "港险" },
+  { id: "other", label: "其他" },
+  { id: "rebalance", label: "配置" },
+  { id: "data", label: "数据" },
 ];
 
-function Icon({ id }: { id: (typeof NAV)[number]["id"] }) {
-  const cls = "mb-0.5 size-5";
+function NavIcon({ id }: { id: ViewId }) {
+  const cls = "size-5";
   if (id === "overview") {
     return (
       <svg viewBox="0 0 24 24" className={cls} aria-hidden="true">
+        <rect x="4" y="4" width="7" height="7" rx="1.5" fill="currentColor" />
+        <rect x="13" y="4" width="7" height="7" rx="1.5" fill="currentColor" opacity="0.45" />
+        <rect x="4" y="13" width="7" height="7" rx="1.5" fill="currentColor" opacity="0.45" />
+        <rect x="13" y="13" width="7" height="7" rx="1.5" fill="currentColor" opacity="0.7" />
+      </svg>
+    );
+  }
+  if (id === "us") {
+    return (
+      <svg viewBox="0 0 24 24" className={cls} aria-hidden="true">
+        <path d="M4 16l5-6 4 3 7-8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (id === "crypto") {
+    return (
+      <svg viewBox="0 0 24 24" className={cls} aria-hidden="true">
         <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.8" />
-        <path d="M12 4a8 8 0 0 1 6.5 12.5L12 12Z" fill="currentColor" />
+        <path d="M9 8.5h4.2a2 2 0 0 1 0 4H9m0 0h4.6a2 2 0 0 1 0 4H9M10 7v10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
     );
   }
-  if (id === "holdings") {
+  if (id === "cash") {
     return (
       <svg viewBox="0 0 24 24" className={cls} aria-hidden="true">
-        <rect x="4" y="5" width="16" height="3" rx="1" fill="currentColor" />
-        <rect x="4" y="10.5" width="16" height="3" rx="1" fill="currentColor" opacity="0.7" />
-        <rect x="4" y="16" width="10" height="3" rx="1" fill="currentColor" opacity="0.45" />
-      </svg>
-    );
-  }
-  if (id === "rebalance") {
-    return (
-      <svg viewBox="0 0 24 24" className={cls} aria-hidden="true">
-        <path d="M4 16h6l-2 3M20 8h-6l2-3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M8 7h8M8 17h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        <rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <circle cx="12" cy="12" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.6" />
       </svg>
     );
   }
   return (
     <svg viewBox="0 0 24 24" className={cls} aria-hidden="true">
-      <rect x="5" y="4" width="14" height="16" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M8 9h8M8 13h8M8 17h5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M5 7h14M5 12h14M5 17h10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }
@@ -54,13 +68,13 @@ function Icon({ id }: { id: (typeof NAV)[number]["id"] }) {
 function RateRow() {
   const { doc, editPlan } = usePlan();
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-      <label className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="shrink-0 text-cream/80">1 USD =</span>
-        <input aria-label="美元兑人民币汇率" inputMode="decimal" value={doc.plan.rate} placeholder="汇率" className="h-9 w-full min-w-0 rounded-lg bg-white/10 px-2 text-base tabular text-cream outline-none placeholder:text-cream/50" onChange={(event) => editPlan((plan) => ({ ...plan, rate: event.target.value }))} />
-        <span className="shrink-0 text-cream/80">CNY</span>
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <label className="flex min-w-0 items-center gap-2">
+        <span className="shrink-0 text-muted">1 USD =</span>
+        <input aria-label="美元兑人民币汇率" inputMode="decimal" value={doc.plan.rate} placeholder="汇率" className="h-9 w-24 rounded-lg border border-line bg-white px-2 text-base tabular text-ink outline-none" onChange={(event) => editPlan((plan) => ({ ...plan, rate: event.target.value }))} />
+        <span className="shrink-0 text-muted">CNY</span>
       </label>
-      <button type="button" aria-pressed={doc.plan.rateAuto} className="min-h-9 shrink-0 rounded-full bg-white/10 px-3 text-xs" onClick={() => editPlan((plan) => ({ ...plan, rateAuto: !plan.rateAuto }))}>
+      <button type="button" aria-pressed={doc.plan.rateAuto} className="min-h-9 rounded-full bg-white px-3 text-xs text-ink shadow-sm" onClick={() => editPlan((plan) => ({ ...plan, rateAuto: !plan.rateAuto }))}>
         {doc.plan.rateAuto ? "随行情更新" : "汇率已锁定"}
       </button>
     </div>
@@ -68,10 +82,13 @@ function RateRow() {
 }
 
 function Shell() {
-  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, reminder, exportJson, snooze } = usePlan();
+  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset } = usePlan();
   const stale = doc.plan.holds.some((hold) => hold.priceMode === "auto") && priceIsStale(doc.plan.lastFetchAt);
   const [update, setUpdate] = useState<(() => Promise<void>) | null>(null);
   const [later, setLater] = useState(false);
+  const [more, setMore] = useState(false);
+  useEffect(() => setMore(false), [view]);
+  const moreActive = !NAV.find((item) => item.mobile && item.id === view);
 
   useEffect(() => subscribeUpdate(setUpdate), []);
 
@@ -79,65 +96,112 @@ function Shell() {
   if (loadError) return <p className="px-5 py-10 text-sm leading-6">无法读取本机数据。{loadError}</p>;
 
   return (
-    <div className="mx-auto min-h-dvh max-w-lg">
-      <header className="sticky top-0 z-20 bg-pine px-4 pb-3 text-cream pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs text-cream/70">只存在这台设备</p>
-            <h1 className="text-xl font-semibold">资产规划</h1>
-          </div>
-          <div role="radiogroup" aria-label="显示币种" className="grid grid-cols-2 rounded-full bg-white/10 p-1">
-            {([["CNY", "人民币"], ["USD", "美元"]] as const).map(([cur, label]) => (
-              <button key={cur} type="button" role="radio" aria-checked={doc.plan.disp === cur} className={doc.plan.disp === cur ? "min-h-9 rounded-full bg-cream px-3 text-sm text-pine" : "min-h-9 rounded-full px-3 text-sm text-cream/80"} onClick={() => setDisp(cur as Cur)}>
-                {label}
-              </button>
-            ))}
-          </div>
+    <div className="min-h-dvh bg-paper lg:grid lg:grid-cols-[220px_minmax(0,1fr)]">
+      <aside className="hidden border-r border-line bg-white lg:flex lg:min-h-dvh lg:flex-col lg:px-3 lg:py-5">
+        <div className="px-3">
+          <p className="text-xs text-muted">只存在这台设备</p>
+          <p className="text-lg font-semibold">资产规划</p>
         </div>
-        <RateRow />
-      </header>
-      <main className="px-4 py-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))]">
-        <p className="mb-3 text-xs text-muted" aria-live="polite">{online ? "在线" : "离线"} · {saveLabel}{refreshMsg ? ` · ${refreshMsg}` : ""}</p>
-        {update && !later ? (
-          <div className="mb-3 rounded-2xl border border-line bg-card px-3 py-3">
-            <p className="text-sm leading-6">发现新版本。点「更新」后会重新载入页面，这台设备上的持仓会保留。不点则继续用现在这个版本。</p>
-            <div className="mt-2 flex gap-2">
-              <Button size="sm" onClick={() => void update()}>更新</Button>
-              <Button size="sm" variant="ghost" onClick={() => setLater(true)}>稍后</Button>
-            </div>
-          </div>
-        ) : null}
-        {online ? null : <p className="mb-3 rounded-2xl bg-clay/10 px-3 py-2 text-sm leading-6 text-clay">当前离线。可以查看和修改，价格要联网后才能更新。</p>}
-        {online && stale ? (
-          <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-gold/15 px-3 py-2">
-            <p className="text-sm leading-6">{doc.plan.lastFetchAt ? "距离上次成功更新已超过 8 小时。" : "还没有成功更新过自动价格。"}</p>
-            <Button size="sm" disabled={refreshing} onClick={() => void refresh(true)}>现在更新价格</Button>
-          </div>
-        ) : null}
-        {reminder ? (
-          <div className="mb-3 rounded-2xl border border-line bg-card px-3 py-3">
-            <p className="text-sm leading-6">数据只在这台设备上。建议现在导出一份备份。</p>
-            <div className="mt-2 flex gap-2">
-              <Button size="sm" onClick={() => void exportJson()}>导出 JSON</Button>
-              <Button size="sm" variant="ghost" onClick={snooze}>三天后再说</Button>
-            </div>
-          </div>
-        ) : null}
-        {view === "overview" ? <Overview /> : null}
-        {view === "holdings" ? <Holdings /> : null}
-        {view === "rebalance" ? <Rebalance /> : null}
-        {view === "data" ? <DataPage /> : null}
-      </main>
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-card" aria-label="主要">
-        <div className="mx-auto grid max-w-lg grid-cols-4 pb-[env(safe-area-inset-bottom)]">
+        <nav className="mt-6 grid gap-1" aria-label="主要">
           {NAV.map((item) => (
-            <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} className={view === item.id ? "flex min-h-14 flex-col items-center justify-center text-sm font-medium text-pine" : "flex min-h-14 flex-col items-center justify-center text-sm text-muted"} onClick={() => setView(item.id)}>
-              <Icon id={item.id} />
+            <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} className={view === item.id ? "flex min-h-11 items-center gap-3 rounded-xl bg-ink px-3 text-sm font-medium text-white" : "flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-ink hover:bg-paper"} onClick={() => setView(item.id)}>
+              <NavIcon id={item.id} />
               {item.label}
             </button>
           ))}
+        </nav>
+        <p className="mt-auto px-3 pt-6 text-xs leading-5 text-muted">{online ? "在线" : "离线"} · {saveLabel}</p>
+      </aside>
+      <div className="min-w-0">
+        <header className="sticky top-0 z-20 border-b border-line/80 bg-paper/95 px-4 py-3 backdrop-blur lg:px-8 pt-[max(0.75rem,env(safe-area-inset-top))]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="lg:hidden">
+              <p className="text-xs text-muted">只存在这台设备</p>
+              <h1 className="text-lg font-semibold">资产规划</h1>
+            </div>
+            <h1 className="hidden text-lg font-semibold lg:block">{NAV.find((item) => item.id === view)?.label}</h1>
+            <div className="flex items-center gap-2">
+              <div role="radiogroup" aria-label="显示币种" className="grid grid-cols-2 rounded-full bg-white p-1 shadow-sm">
+                {([["CNY", "人民币"], ["USD", "美元"]] as const).map(([cur, label]) => (
+                  <button key={cur} type="button" role="radio" aria-checked={doc.plan.disp === cur} className={doc.plan.disp === cur ? "min-h-9 rounded-full bg-pine px-3 text-sm text-white" : "min-h-9 rounded-full px-3 text-sm text-muted"} onClick={() => setDisp(cur as Cur)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <EyeButton masked={maskMoney} onToggle={() => setMaskMoney(!maskMoney)} />
+            </div>
+          </div>
+          <div className="mt-3">
+            <RateRow />
+          </div>
+        </header>
+        <main className="px-4 py-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:pb-10">
+          <p className="mb-3 text-xs text-muted" aria-live="polite">{online ? "在线" : "离线"} · {saveLabel}{refreshMsg ? ` · ${refreshMsg}` : ""}</p>
+          {update && !later ? (
+            <div className="card mb-3 px-4 py-3">
+              <p className="text-sm leading-6">发现新版本。点「更新」后会重新载入页面，这台设备上的持仓会保留。不点则继续用现在这个版本。</p>
+              <div className="mt-2 flex gap-2">
+                <Button size="sm" onClick={() => void update()}>更新</Button>
+                <Button size="sm" variant="ghost" onClick={() => setLater(true)}>稍后</Button>
+              </div>
+            </div>
+          ) : null}
+          {online ? null : <p className="mb-3 rounded-2xl bg-gold/10 px-3 py-2 text-sm leading-6">当前离线。可以查看和修改，价格要联网后才能更新。</p>}
+          {online && stale ? (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-gold/10 px-3 py-2">
+              <p className="text-sm leading-6">{doc.plan.lastFetchAt ? "距离上次成功更新已超过 8 小时。" : "还没有成功更新过自动价格。"}</p>
+              <Button size="sm" disabled={refreshing} onClick={() => void refresh(true)}>现在更新价格</Button>
+            </div>
+          ) : null}
+          {reminder ? (
+            <div className="card mb-3 px-4 py-3">
+              <p className="text-sm leading-6">数据只在这台设备上。建议现在导出一份备份。</p>
+              <div className="mt-2 flex gap-2">
+                <Button size="sm" onClick={() => void exportJson()}>导出 JSON</Button>
+                <Button size="sm" variant="ghost" onClick={snooze}>三天后再说</Button>
+              </div>
+            </div>
+          ) : null}
+          {view === "overview" ? <Overview /> : null}
+          {view === "us" ? <UsPage /> : null}
+          {view === "crypto" ? <CryptoPage /> : null}
+          {view === "cash" ? <CashPage /> : null}
+          {view === "insurance" ? <InsurancePage /> : null}
+          {view === "other" ? <OtherPage /> : null}
+          {view === "rebalance" ? <Rebalance /> : null}
+          {view === "data" ? <DataPage /> : null}
+        </main>
+      </div>
+      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-white lg:hidden" aria-label="主要">
+        <div className="grid grid-cols-5 pb-[env(safe-area-inset-bottom)]">
+          {NAV.filter((item) => item.mobile).map((item) => (
+            <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} className={view === item.id ? "flex min-h-14 flex-col items-center justify-center text-xs font-medium text-pine" : "flex min-h-14 flex-col items-center justify-center text-xs text-muted"} onClick={() => { setMore(false); setView(item.id); }}>
+              <NavIcon id={item.id} />
+              {item.label}
+            </button>
+          ))}
+          <button type="button" aria-expanded={more} className={moreActive ? "flex min-h-14 flex-col items-center justify-center text-xs font-medium text-pine" : "flex min-h-14 flex-col items-center justify-center text-xs text-muted"} onClick={() => setMore((open) => !open)}>
+            <NavIcon id="data" />
+            更多
+          </button>
         </div>
       </nav>
+      {more ? (
+        <div className="fixed inset-0 z-30 lg:hidden" role="presentation">
+          <button type="button" aria-label="关闭菜单" className="absolute inset-0 bg-ink/30" onClick={() => setMore(false)} />
+          <div className="absolute inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] rounded-t-3xl bg-white px-4 pt-4 pb-4 shadow-lg">
+            <p className="px-1 text-xs text-muted">更多</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {NAV.filter((item) => !item.mobile).map((item) => (
+                <button key={item.id} type="button" className={view === item.id ? "min-h-12 rounded-2xl bg-ink text-sm font-medium text-white" : "min-h-12 rounded-2xl bg-paper text-sm"} onClick={() => { setView(item.id); setMore(false); }}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {selectedId ? <AssetDrawer id={selectedId} onClose={() => openAsset(null)} /> : null}
     </div>
   );
 }
@@ -145,12 +209,12 @@ function Shell() {
 function AskDialog({ ask, onChoose }: { ask: AskOptions; onChoose: (choice: "confirm" | "alt" | "cancel") => void }) {
   return (
     <div className="fixed inset-0 z-50 bg-ink/40" role="presentation">
-      <div role="dialog" aria-modal="true" aria-labelledby="ask-title" className="fixed top-1/2 left-1/2 z-50 w-[min(100%-2rem,24rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-card p-5 text-ink shadow-lg">
+      <div role="dialog" aria-modal="true" aria-labelledby="ask-title" className="fixed top-1/2 left-1/2 z-50 max-h-[80dvh] w-[min(100%-2rem,28rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl bg-card p-5 text-ink shadow-lg">
         <h2 id="ask-title" className="text-lg font-medium">{ask.title}</h2>
-        <p className="mt-2 text-sm leading-6 text-muted">{ask.body}</p>
+        <p className="mt-2 text-sm leading-6 whitespace-pre-line text-muted">{ask.body}</p>
         <div className={`mt-5 grid gap-2 ${ask.altLabel ? "grid-cols-1" : "grid-cols-2"}`}>
           <Button variant="outline" onClick={() => onChoose("cancel")}>取消</Button>
-          <Button variant={ask.danger ? "danger" : "default"} className={ask.danger ? "bg-clay text-cream" : ""} onClick={() => onChoose("confirm")}>{ask.confirmLabel}</Button>
+          <Button variant={ask.danger ? "danger" : "default"} className={ask.danger ? "bg-clay text-white" : ""} onClick={() => onChoose("confirm")}>{ask.confirmLabel}</Button>
           {ask.altLabel ? <Button variant="outline" onClick={() => onChoose("alt")}>{ask.altLabel}</Button> : null}
         </div>
       </div>

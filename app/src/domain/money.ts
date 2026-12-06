@@ -43,6 +43,20 @@ export function pct(share: number): string {
   return `${(share * 100).toFixed(1)}%`;
 }
 
+/** A return rate. `0.021` becomes `+2.10%`. Null stays as an em dash. */
+export function signedPct(rate: number | null): string {
+  if (rate == null || !Number.isFinite(rate)) return "—";
+  const value = rate * 100;
+  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
+export function qtyText(raw: string): string {
+  if (!raw.trim()) return "—";
+  const value = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(value)) return raw;
+  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 }).format(value);
+}
+
 export function trimPrice(value: number): string {
   const abs = Math.abs(value);
   const digits = abs >= 100 ? 2 : abs >= 1 ? 4 : 8;

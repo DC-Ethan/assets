@@ -1,0 +1,40 @@
+{
+  "app": "asset-plan",
+  "version": 3,
+  "note": "虚构合并示例。名字、数量、金额都是编的，不是任何人的账户。只含美股和港险两个板块，导入时不会动其他板块。",
+  "usStocks": [
+    {
+      "id": "sample-voo",
+      "name": "示例标普ETF",
+      "cat": "美股",
+      "cur": "USD",
+      "qty": "0.023",
+      "px": "100",
+      "costPx": "80",
+      "inc": true,
+      "note": "虚构碎股",
+      "priceMode": "auto",
+      "priceSource": "equity",
+      "ticker": "VOO",
+      "section": "us"
+    }
+  ],
+  "insurance": [
+    {
+      "id": "sample-policy",
+      "holder": "示例甲",
+      "insured": "示例乙",
+      "beneficiary": "示例丙",
+      "name": "示例储蓄计划",
+      "type": "储蓄",
+      "coverage": "100000",
+      "cur": "USD",
+      "annualPremium": "2000",
+      "termYears": "5",
+      "effective": "2020-03-15",
+      "paidOverride": "",
+      "unpaidOverride": "",
+      "note": "虚构保单，没有保单号"
+    }
+  ]
+}

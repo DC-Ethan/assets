@@ -2,16 +2,18 @@
 
 @theme {
   --font-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", ui-sans-serif, sans-serif;
-  --color-paper: #f3efe6;
-  --color-card: #fffdf8;
-  --color-ink: #221e19;
-  --color-muted: #6d645b;
-  --color-line: #e4d9c8;
-  --color-pine: #1e3a34;
-  --color-pine-2: #2f6a5c;
-  --color-clay: #9a4e36;
-  --color-gold: #8d7040;
-  --color-cream: #f6f1e7;
+  --color-paper: #eef1f4;
+  --color-card: #ffffff;
+  --color-ink: #1c2430;
+  --color-muted: #6b7280;
+  --color-line: #e6e8ec;
+  --color-pine: #16803c;
+  --color-pine-2: #146c34;
+  --color-clay: #dc2626;
+  --color-gold: #d97706;
+  --color-cream: #f3f4f6;
+  --color-up: #16803c;
+  --color-down: #dc2626;
 }
 
 html {
@@ -39,12 +41,18 @@ textarea {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-pine-2);
+  outline: 2px solid var(--color-pine);
   outline-offset: 2px;
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+.card {
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 1px 2px rgb(28 36 48 / 6%);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,8 +3,10 @@ import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { NetworkFirst } from "workbox-strategies";
 import { priceIsStale } from "./domain/money.ts";
+import { migrateDoc, needsMigration } from "./domain/plan.ts";
 import type { Envelope } from "./domain/types.ts";
 import { idbGet, idbSet } from "./idb.ts";
+import { savePreMigrationBackup } from "./storage.ts";
 import { mergePriceResult, refreshPrices, withRefreshLock } from "./prices.ts";
 
 declare global {
@@ -45,10 +47,11 @@ async function refreshStored(force: boolean): Promise<void> {
     async () => {
       const stored = await idbGet<Envelope>("doc");
       if (!stored?.doc) return;
+      if (needsMigration(stored.doc)) await savePreMigrationBackup(stored);
       if (!force && !priceIsStale(stored.doc.plan.lastFetchAt)) return;
-      const result = await refreshPrices(stored.doc);
-      const latest = (await idbGet<Envelope>("doc")) ?? stored;
-      const merged = mergePriceResult(latest.doc, result.doc);
+      const result = await refreshPrices(migrateDoc(stored.doc));
+      const latestRaw = (await idbGet<Envelope>("doc")) ?? stored;
+      const merged = mergePriceResult(migrateDoc(latestRaw.doc), result.doc);
       await idbSet("doc", { doc: merged, savedAt: Date.now() });
       const clients = await worker.clients.matchAll({ includeUncontrolled: true, type: "window" });
       for (const client of clients) client.postMessage({ type: "prices-updated" });

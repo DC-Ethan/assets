@@ -1,16 +1,19 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const target = path.resolve("app/public/price-cache.json");
+const targets = [path.resolve("app/public/price-cache.json"), path.resolve("price-cache.json")];
 
 async function main(): Promise<void> {
-  const previous = readFileSync(target, "utf8");
+  const previous = readFileSync(targets[0], "utf8");
   try {
     const file = await collect();
-    writeFileSync(target, `${JSON.stringify(file, null, 2)}\n`);
-    console.log(`wrote ${target}`);
+    const body = `${JSON.stringify(file, null, 2)}\n`;
+    for (const target of targets) {
+      writeFileSync(target, body);
+      console.log(`wrote ${target}`);
+    }
   } catch (error) {
-    writeFileSync(target, previous);
+    writeFileSync(targets[0], previous);
     console.warn(`price cache refresh skipped: ${error instanceof Error ? error.message : "unknown"}`);
   }
 }
@@ -76,7 +79,7 @@ async function collect() {
   if (Object.keys(quotes).length === 0) throw new Error("no public quotes");
   return {
     app: "asset-plan-prices" as const,
-    note: "Public market quotes only. This file contains no holdings.",
+    note: "Public market quotes only. No quantities, no account balances, no holdings.",
     fetchedAt: now,
     quotes,
     errors,

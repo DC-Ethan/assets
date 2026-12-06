@@ -1,18 +1,27 @@
 import { formatDec, parseDec } from "./decimal.ts";
 import { isLocalStamp, orderEntry } from "./ledger.ts";
 import { localDate, localStamp } from "./money.ts";
+import { migrateDoc, upgradeHold } from "./plan.ts";
 import { holdingValue } from "./summary.ts";
 import {
   APP_ID,
   SCHEMA_VERSION,
+  SECTIONS,
   type Cat,
   type Cur,
   type Doc,
+  type DualTerms,
   type Hold,
   type ImportResult,
   type LedgerEntry,
+  type MergePreview,
   type Plan,
+  type Policy,
   type PriceSource,
+  type Section,
+  type SnapshotItem,
+  type StableTerms,
+  type YearSnapshot,
 } from "./types.ts";
 
 export class BackupError extends Error {}
@@ -33,8 +42,14 @@ const HOLD_KEYS = new Set([
   "priceError",
   "priceStale",
   "quoteVia",
+  "section",
+  "costPx",
+  "costBasis",
+  "dual",
+  "stable",
 ]);
 const CAT_KEYS = new Set(["id", "name", "cur", "amt", "pct", "cap", "note", "vooPool"]);
+const POLICY_KEYS = new Set(["id", "holder", "insured", "beneficiary", "name", "type", "coverage", "cur", "annualPremium", "termYears", "effective", "paidOverride", "unpaidOverride", "note"]);
 const PLAN_KEYS = new Set([
   "rate",
   "rateAuto",
@@ -49,9 +64,21 @@ const PLAN_KEYS = new Set([
   "holds",
   "cats",
   "log",
+  "policies",
+  "snapshots",
   "lastFetchAt",
   "lastAttemptAt",
 ]);
+
+const MERGE_BOOKS = [
+  ["usStocks", "us", "美股"],
+  ["btc", "btc", "比特币"],
+  ["dual", "dual", "双币"],
+  ["stable", "stable", "稳定币"],
+  ["cash", "cash", "现金"],
+  ["insurance", "insurance", "港险"],
+  ["other", "other", "其他"],
+] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -78,6 +105,40 @@ function priceSource(value: unknown): PriceSource | undefined {
   return undefined;
 }
 
+function sectionOf(value: unknown): Section | undefined {
+  return typeof value === "string" && (SECTIONS as readonly string[]).includes(value) ? (value as Section) : undefined;
+}
+
+function readDual(value: unknown): DualTerms | undefined {
+  if (!isRecord(value)) return undefined;
+  const direction = value.direction === "high-sell" || value.direction === "高卖" ? "high-sell" : value.direction === "low-buy" || value.direction === "低买" ? "low-buy" : "";
+  const actualKind = value.actualKind === "rate" || value.actualKind === "amount" ? value.actualKind : "";
+  return {
+    direction,
+    underlying: text(value.underlying),
+    principal: text(value.principal),
+    strike: text(value.strike),
+    expiry: text(value.expiry),
+    apr: text(value.apr),
+    actual: text(value.actual),
+    actualKind,
+    platform: text(value.platform),
+  };
+}
+
+function readStable(value: unknown): StableTerms | undefined {
+  if (!isRecord(value)) return undefined;
+  return {
+    platform: text(value.platform),
+    chain: text(value.chain),
+    principal: text(value.principal),
+    apr: text(value.apr),
+    actualAmount: text(value.actualAmount),
+    period: text(value.period),
+    risk: text(value.risk),
+  };
+}
+
 function readHold(value: unknown, index: number, warnings: string[]): Hold {
   if (!isRecord(value)) throw new BackupError(`第 ${index + 1} 条持仓不是对象`);
   const label = `持仓「${text(value.name) || index + 1}」`;
@@ -99,8 +160,39 @@ function readHold(value: unknown, index: number, warnings: string[]): Hold {
   if (typeof value.priceError === "string") hold.priceError = value.priceError;
   if (typeof value.priceStale === "boolean") hold.priceStale = value.priceStale;
   if (typeof value.quoteVia === "string") hold.quoteVia = value.quoteVia;
+  const section = sectionOf(value.section);
+  if (section) hold.section = section;
+  if (value.costPx != null) hold.costPx = text(value.costPx);
+  if (value.costBasis != null) hold.costBasis = text(value.costBasis);
+  const dual = readDual(value.dual);
+  if (dual) hold.dual = dual;
+  const stable = readStable(value.stable);
+  if (stable) hold.stable = stable;
   hold.extra = leftover(value, HOLD_KEYS);
   return hold;
+}
+
+function readPolicy(value: unknown, index: number, warnings: string[]): Policy {
+  if (!isRecord(value)) throw new BackupError(`第 ${index + 1} 张保单不是对象`);
+  const policy: Policy = {
+    id: text(value.id) || `p-import-${index + 1}`,
+    holder: text(value.holder),
+    insured: text(value.insured),
+    beneficiary: text(value.beneficiary),
+    name: text(value.name),
+    type: text(value.type),
+    coverage: text(value.coverage),
+    cur: currency(value.cur, "USD", warnings, `保单「${text(value.name) || index + 1}」`),
+    annualPremium: text(value.annualPremium),
+    termYears: text(value.termYears),
+    effective: text(value.effective),
+    paidOverride: text(value.paidOverride),
+    unpaidOverride: text(value.unpaidOverride),
+    note: text(value.note),
+  };
+  const extra = leftover(value, POLICY_KEYS);
+  if (extra) warnings.push(`保单「${policy.name || policy.id}」有未识别字段，已忽略。`);
+  return policy;
 }
 
 function readCat(value: unknown, index: number, warnings: string[]): Cat {
@@ -202,6 +294,8 @@ export function parseBackup(raw: unknown, now = new Date()): ImportResult {
     holds: source.holds.map((hold, index) => readHold(hold, index, warnings)),
     cats: source.cats.map((cat, index) => readCat(cat, index, warnings)),
     log: readLog(source.log, warnings, now),
+    policies: Array.isArray(source.policies) ? source.policies.map((policy, index) => readPolicy(policy, index, warnings)) : [],
+    snapshots: readSnapshots(source.snapshots, warnings),
   };
   if (typeof source.rateSource === "string") plan.rateSource = source.rateSource;
   if (typeof source.rateAsOf === "string") plan.rateAsOf = source.rateAsOf;
@@ -217,9 +311,33 @@ export function parseBackup(raw: unknown, now = new Date()): ImportResult {
     warnings.push("账面日期无法识别，已改成今天。");
     asOf = localDate(now);
   }
-  const doc: Doc = { app: APP_ID, version: SCHEMA_VERSION, asOf, plan };
+  const doc: Doc = migrateDoc({ app: APP_ID, version: SCHEMA_VERSION, asOf, plan });
   if (typeof raw.exportedAt === "string") doc.exportedAt = raw.exportedAt;
   return { doc, warnings };
+}
+
+function readSnapshots(value: unknown, warnings: string[]): YearSnapshot[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) {
+    warnings.push("年初快照不是数组，已忽略。");
+    return [];
+  }
+  const rows: YearSnapshot[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.year !== "number") {
+      warnings.push("有一条年初快照无法识别，已跳过。");
+      continue;
+    }
+    const items: SnapshotItem[] = [];
+    if (Array.isArray(item.items)) {
+      for (const row of item.items) {
+        if (!isRecord(row) || !text(row.id)) continue;
+        items.push({ id: text(row.id), nativeValue: text(row.nativeValue), costBasis: text(row.costBasis), qty: text(row.qty) });
+      }
+    }
+    rows.push({ year: item.year, takenAt: text(item.takenAt), manual: !!item.manual, items });
+  }
+  return rows;
 }
 
 export function parseBackupText(text: string, now = new Date()): ImportResult {
@@ -248,6 +366,8 @@ export function exportDoc(doc: Doc, now = new Date()): string {
     holds: doc.plan.holds.map((hold) => publish(hold)),
     cats: doc.plan.cats.map((cat) => publish(cat)),
     log: doc.plan.log.map((entry) => orderEntry(entry)),
+    policies: doc.plan.policies ?? [],
+    snapshots: doc.plan.snapshots ?? [],
   };
   return JSON.stringify({ app: APP_ID, version: SCHEMA_VERSION, asOf: doc.asOf, exportedAt: localDate(now), plan }, null, 2);
 }
@@ -274,6 +394,113 @@ export function exportCsv(doc: Doc): string {
     );
   }
   return `\uFEFF${lines.join("\r\n")}`;
+}
+
+function isFullBackup(raw: unknown): boolean {
+  if (!isRecord(raw)) return false;
+  if (isRecord(raw.plan) && Array.isArray(raw.plan.holds) && Array.isArray(raw.plan.cats)) return true;
+  return Array.isArray(raw.holds) && Array.isArray(raw.cats);
+}
+
+function mergeRoot(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw)) return null;
+  if (isRecord(raw.plan)) return raw.plan;
+  return raw;
+}
+
+function mergeById<T extends { id: string }>(current: T[], incoming: T[]): { rows: T[]; add: number; update: number } {
+  const rows = [...current];
+  let add = 0;
+  let update = 0;
+  for (const item of incoming) {
+    const index = rows.findIndex((row) => row.id === item.id);
+    if (index >= 0) {
+      rows[index] = item;
+      update += 1;
+    } else {
+      rows.push(item);
+      add += 1;
+    }
+  }
+  return { rows, add, update };
+}
+
+/**
+ * Merge a partial JSON file into the current book.
+ * Only arrays that are present are touched. Matching ids are replaced. Other ids and other sections stay.
+ * A full backup (plan.holds and plan.cats) is refused here so it cannot be applied as a partial merge.
+ */
+export function mergeBackup(current: Plan, raw: unknown): { plan: Plan; preview: MergePreview } {
+  if (!isRecord(raw)) throw new BackupError("无法识别的合并文件");
+  if (isFullBackup(raw)) throw new BackupError("这是完整备份。请改用「导入 JSON」。合并导入只接受部分板块，例如 usStocks 和 insurance。");
+  const root = mergeRoot(raw);
+  if (!root) throw new BackupError("无法识别的合并文件");
+  const warnings: string[] = [];
+  let holds = [...current.holds];
+  let policies = [...(current.policies ?? [])];
+  let cats = [...current.cats];
+  let log = [...(current.log ?? [])];
+  let snapshots = [...(current.snapshots ?? [])];
+  const changes: MergePreview["changes"] = [];
+
+  for (const [key, section, label] of MERGE_BOOKS) {
+    if (!Array.isArray(root[key])) continue;
+    if (key === "insurance") {
+      const incoming = root[key].map((row, index) => readPolicy(row, index, warnings));
+      const merged = mergeById(policies, incoming);
+      policies = merged.rows;
+      changes.push({ key, label, add: merged.add, update: merged.update });
+      continue;
+    }
+    const incoming = root[key].map((row, index) => {
+      const hold = readHold(row, index, warnings);
+      hold.section = section;
+      return upgradeHold(hold, section === "cash" && !hold.costBasis && !hold.costPx);
+    });
+    const merged = mergeById(holds, incoming);
+    holds = merged.rows;
+    changes.push({ key, label, add: merged.add, update: merged.update });
+  }
+
+  if (Array.isArray(root.cats)) {
+    const incoming = root.cats.map((row, index) => readCat(row, index, warnings));
+    const merged = mergeById(cats, incoming);
+    cats = merged.rows;
+    changes.push({ key: "cats", label: "类别", add: merged.add, update: merged.update });
+  }
+  if (Array.isArray(root.log)) {
+    const incoming = readLog(root.log, warnings, new Date());
+    const merged = mergeById(log, incoming);
+    log = merged.rows;
+    changes.push({ key: "log", label: "变更记录", add: merged.add, update: merged.update });
+  }
+  if (Array.isArray(root.snapshots)) {
+    const incoming = readSnapshots(root.snapshots, warnings);
+    const byYear = new Map(snapshots.map((row) => [row.year, row]));
+    let add = 0;
+    let update = 0;
+    for (const row of incoming) {
+      if (byYear.has(row.year)) update += 1;
+      else add += 1;
+      const existing = byYear.get(row.year);
+      if (!existing) byYear.set(row.year, row);
+      else {
+        const items = mergeById(existing.items, row.items.map((item) => ({ ...item })));
+        byYear.set(row.year, { ...existing, manual: existing.manual || row.manual, items: items.rows });
+      }
+    }
+    snapshots = [...byYear.values()];
+    changes.push({ key: "snapshots", label: "年初快照", add, update });
+  }
+
+  if (changes.length === 0) throw new BackupError("文件里没有可合并的板块。需要 usStocks、btc、dual、stable、cash、insurance 或 other 之一。");
+  const lines = changes.map((change) => `${change.label}：新增 ${change.add}，更新 ${change.update}`);
+  lines.push("文件里没有的板块保持不变，不会被清空。");
+  if (warnings.length) lines.push(...warnings);
+  return {
+    plan: { ...current, holds, policies, cats, log, snapshots },
+    preview: { changes, warnings, lines },
+  };
 }
 
 export function isEnvelope(value: unknown): value is { doc: Doc; savedAt: number } {
