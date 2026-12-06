@@ -1,5 +1,5 @@
 import { money } from "../domain/money.ts";
-import { quotePolicy } from "../domain/insurance.ts";
+import { formatInsuranceTotals, quotePolicy } from "../domain/insurance.ts";
 import type { Policy } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { Button, Field, SelectInput, TextInput, Area } from "./bits.tsx";
@@ -60,15 +60,10 @@ function PolicyCard({ policy }: { policy: Policy }) {
 }
 
 export function InsurancePage() {
-  const { doc, insurance, maskMoney, addPol, openAsset } = usePlan();
+  const { doc, maskMoney, addPol, openAsset } = usePlan();
   const policies = doc.plan.policies ?? [];
   const legacy = doc.plan.holds.filter((hold) => hold.section === "insurance");
-  const currencies = new Set(policies.map((policy) => policy.cur));
-  const label = (value: number | null) => {
-    if (value == null) return "—";
-    if (currencies.size === 1) return money(value, [...currencies][0]);
-    return `${value.toFixed(2)}（币种不同）`;
-  };
+  const totals = formatInsuranceTotals(policies);
   return (
     <section className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -79,9 +74,9 @@ export function InsurancePage() {
         <Button onClick={addPol}>添加保单</Button>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <article className="card px-4 py-4"><h3 className="text-xs text-muted">已缴总额</h3><p className="mt-2 text-2xl font-semibold tabular">{shown(label(insurance.paid), maskMoney)}</p></article>
-        <article className="card px-4 py-4"><h3 className="text-xs text-muted">待缴总额</h3><p className="mt-2 text-2xl font-semibold tabular">{shown(label(insurance.unpaid), maskMoney)}</p></article>
-        <article className="card px-4 py-4"><h3 className="text-xs text-muted">当年待缴</h3><p className="mt-2 text-2xl font-semibold tabular">{shown(label(insurance.dueThisYear), maskMoney)}</p></article>
+        <article className="card px-4 py-4"><h3 className="text-xs text-muted">已缴总额</h3><p className="mt-2 text-2xl font-semibold tabular">{shown(totals.paid, maskMoney)}</p></article>
+        <article className="card px-4 py-4"><h3 className="text-xs text-muted">待缴总额</h3><p className="mt-2 text-2xl font-semibold tabular">{shown(totals.unpaid, maskMoney)}</p></article>
+        <article className="card px-4 py-4"><h3 className="text-xs text-muted">当年待缴</h3><p className="mt-2 text-2xl font-semibold tabular">{shown(totals.due, maskMoney)}</p></article>
       </div>
       {policies.length === 0 ? <p className="card px-4 py-6 text-sm leading-6 text-muted">还没有保单。示例里的名字都是虚构的。</p> : policies.map((policy) => <PolicyCard key={policy.id} policy={policy} />)}
       {legacy.length > 0 ? (

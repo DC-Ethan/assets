@@ -149,7 +149,8 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
             <article className="rounded-2xl bg-paper px-3 py-3">
               <p className="text-xs text-muted">当年年化收益额</p>
               <p className={`mt-1 font-semibold tabular ${tone(row.yearAnnual)}`}>{shown(row.yearAnnual == null ? "—" : money(row.yearAnnual, doc.plan.disp), maskMoney)}</p>
-              <p className="text-xs text-muted">{row.yearAnnualNominal ? "本金 × 年化率" : "年初至今 ÷ 已过天数 × 365"}</p>
+              <p className="text-xs text-muted">按市值：年初至今 ÷ 已过天数 × 365</p>
+              {row.nominalAnnual != null ? <p className="text-xs text-muted">名义年化 {shown(money(row.nominalAnnual, doc.plan.disp), maskMoney)}（本金 × 年化率，不计入总览合计）</p> : null}
             </article>
             <article className="rounded-2xl bg-paper px-3 py-3">
               <p className="text-xs text-muted">当年收益率</p>

@@ -2,8 +2,9 @@ import { money, pct, signedPct } from "../domain/money.ts";
 import { formatWhen } from "../domain/money.ts";
 import { holdingValue } from "../domain/summary.ts";
 import { rateOf } from "../domain/money.ts";
+import { formatInsuranceTotals } from "../domain/insurance.ts";
 import { hasJan1Snapshot, sectionLabel, trendPoints } from "../domain/returns.ts";
-import type { Policy, Section } from "../domain/types.ts";
+import type { Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { Button, Field, TextInput } from "./bits.tsx";
 import { shown, tone } from "./show.tsx";
@@ -17,13 +18,6 @@ const COLORS: Record<Section, string> = {
   insurance: "#a16207",
   other: "#94a3b8",
 };
-
-function policyAmount(value: number | null, policies: Policy[]): string {
-  if (value == null) return "—";
-  const currencies = new Set(policies.map((policy) => policy.cur));
-  if (currencies.size === 1) return money(value, [...currencies][0]);
-  return `${value.toFixed(2)}（币种不同）`;
-}
 
 function Stat({ label, value, detail, className = "", valueClass = "" }: { label: string; value: string; detail?: string; className?: string; valueClass?: string }) {
   return (
@@ -99,13 +93,16 @@ function Trend() {
 }
 
 function YearStart({ open }: { open: boolean }) {
-  const { doc, patchSnapshot, maskMoney } = usePlan();
+  const { doc, patchSnapshot, setYearTotal, maskMoney } = usePlan();
   const year = new Date().getFullYear();
   const snapshot = (doc.plan.snapshots ?? []).find((row) => row.year === year);
   return (
     <details className="card px-4 py-3" open={open}>
-      <summary className="cursor-pointer text-sm font-medium">今年年初值（可改）</summary>
-      <p className="mt-2 text-xs leading-5 text-muted">填上的数字会记成 {year}-01-01 的年初值。打开应用时不会用当天市值自动生成这一行。</p>
+      <summary className="cursor-pointer text-sm font-medium">填写 {year}-01-01 的年初值</summary>
+      <p className="mt-2 text-xs leading-5 text-muted">可以逐项填那天的市值，也可以只填一个总额。逐项填了市值就按逐项算；一项都没填时才用总额。不会用今天的数代替。</p>
+      <Field className="mt-3" label={`只填总额（${doc.plan.disp === "USD" ? "美元" : "人民币"}）`}>
+        <TextInput aria-label="年初总资产" inputMode="decimal" value={maskMoney ? "" : (snapshot?.totalDisp ?? "")} placeholder={maskMoney ? "****" : "显示币种的总资产"} disabled={maskMoney} onChange={(event) => setYearTotal(event.target.value)} />
+      </Field>
       {doc.plan.holds.length === 0 ? <p className="mt-3 text-sm text-muted">还没有资产。</p> : null}
       <div className="mt-3 grid gap-3">
         {doc.plan.holds.map((hold) => {
@@ -113,7 +110,7 @@ function YearStart({ open }: { open: boolean }) {
           return (
             <div key={hold.id} className="grid gap-2 rounded-xl bg-paper px-3 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_8rem] sm:items-end">
               <p className="text-sm font-medium">{hold.name || hold.ticker || "未命名"}</p>
-              <Field label="年初市值">
+              <Field label={`${year}-01-01 市值`}>
                 <TextInput aria-label={`${hold.name || "资产"}年初市值`} inputMode="decimal" value={maskMoney ? "" : (item?.nativeValue ?? "")} placeholder={maskMoney ? "****" : "原币"} disabled={maskMoney} onChange={(event) => patchSnapshot(hold.id, { nativeValue: event.target.value })} />
               </Field>
               <Field label="年初成本">
@@ -128,7 +125,8 @@ function YearStart({ open }: { open: boolean }) {
 }
 
 export function Overview() {
-  const { doc, summary, returns, insurance, maskMoney, restoreDemo, setAsOf, addPosition, patchHold, removeHold } = usePlan();
+  const { doc, summary, returns, maskMoney, restoreDemo, setAsOf, addPosition, patchHold, removeHold } = usePlan();
+  const premiums = formatInsuranceTotals(doc.plan.policies ?? []);
   const empty = doc.plan.holds.length === 0 && doc.plan.cats.length === 0 && (doc.plan.policies ?? []).length === 0;
   const legacy = doc.plan.holds.filter((hold) => hold.legacyPremium);
   const missingYearStart = !hasJan1Snapshot(doc.plan);
@@ -152,7 +150,7 @@ export function Overview() {
         <Stat className="sm:col-span-2 xl:col-span-1" label={`总资产 · ${summary.disp === "CNY" ? "人民币" : "美元"}`} value={shown(headline, maskMoney)} detail={shown(sub, maskMoney) || undefined} />
         <Stat label="总收益额" value={shown(returns.pnl == null ? "—" : money(returns.pnl, summary.disp), maskMoney)} detail={returns.incomplete ? "有资产还没填成本或价格" : "市值 − 成本，美股另加税后股息"} valueClass={maskMoney ? "" : tone(returns.pnl)} />
         <Stat label="总收益率" value={shown(signedPct(returns.rate), maskMoney)} detail="总收益额 / 成本" valueClass={maskMoney ? "" : tone(returns.rate)} />
-        <Stat label="当年年化收益额" value={shown(returns.yearAnnual == null ? "—" : money(returns.yearAnnual, summary.disp), maskMoney)} detail="年初至今收益 ÷ 已过天数 × 365" valueClass={maskMoney ? "" : tone(returns.yearAnnual)} />
+        <Stat label="当年年化收益额" value={shown(returns.yearAnnual == null ? "—" : money(returns.yearAnnual, summary.disp), maskMoney)} detail="只按市值外推，不含名义年化" valueClass={maskMoney ? "" : tone(returns.yearAnnual)} />
         <Stat label="当年收益率" value={shown(signedPct(returns.ytdRate), maskMoney)} detail="年初至今收益 / 年初市值" valueClass={maskMoney ? "" : tone(returns.ytdRate)} />
       </div>
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
@@ -163,11 +161,14 @@ export function Overview() {
         <span>{doc.plan.lastFetchAt ? `价格 ${formatWhen(doc.plan.lastFetchAt)}` : "自动价格尚未成功更新"}</span>
         {doc.plan.rateSource ? <span>汇率 {doc.plan.rateSource}</span> : null}
       </div>
-      <p className="text-xs leading-5 text-muted">当年年化收益额 = 年初至今收益 ÷ 今年已过天数 × 365。双币和稳定币填了年化率时，改为本金 × 年化率。当年收益率不再乘 365。金额按分四舍五入。没有今年 1 月 1 日的年初值时，当年这两项留空。</p>
+      <p className="text-xs leading-5 text-muted">当年年化收益额 = 年初至今的市值收益 ÷ 今年已过天数 × 365，可能为负。双币、稳定币的名义年化（本金 × 年化率）只标在该项上，不并进这个合计。当年收益率是年初至今收益 / 年初市值。金额按分四舍五入。</p>
       {missingYearStart ? (
         <div className="rounded-2xl border border-gold/40 bg-gold/10 px-4 py-3 text-sm leading-6">
           <p className="font-medium">今年还没有 1 月 1 日的年初值</p>
-          <p className="mt-1">当年收益先空着。请在下面填上年初市值和成本。不会用今天或升级当天的数字代替年初。</p>
+          <p className="mt-1">当年收益先空着。在下面逐项填 {new Date().getFullYear()}-01-01 的市值，或只填一个总额。不会用今天或升级当天的数字代替年初。</p>
+          <div className="mt-3">
+            <YearStart open />
+          </div>
         </div>
       ) : null}
       {legacy.length > 0 ? (
@@ -206,13 +207,13 @@ export function Overview() {
       </div>
       {(doc.plan.policies ?? []).length > 0 ? (
         <div className="grid gap-3 sm:grid-cols-3">
-          <Stat label="港险已缴" value={shown(policyAmount(insurance.paid, doc.plan.policies ?? []), maskMoney)} detail="各保单按原币相加，未换汇" />
-          <Stat label="港险待缴" value={shown(policyAmount(insurance.unpaid, doc.plan.policies ?? []), maskMoney)} detail="未到期的年缴保费" />
-          <Stat label="当年待缴" value={shown(policyAmount(insurance.dueThisYear, doc.plan.policies ?? []), maskMoney)} detail="今年周年日还没到的保费" />
+          <Stat label="港险已缴" value={shown(premiums.paid, maskMoney)} detail="与港险页同一套合计" />
+          <Stat label="港险待缴" value={shown(premiums.unpaid, maskMoney)} detail="与港险页同一套合计" />
+          <Stat label="当年待缴" value={shown(premiums.due, maskMoney)} detail="与港险页同一套合计" />
         </div>
       ) : null}
       <p className="text-xs leading-5 text-muted">港险已缴和待缴按各保单自己的币种直接相加，不换算。总资产不含保单保额。</p>
-      <YearStart open={missingYearStart} />
+      {missingYearStart ? null : <YearStart open={false} />}
       <CategoryBars />
     </div>
   );

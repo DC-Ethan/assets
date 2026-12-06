@@ -1,5 +1,5 @@
-import { filled, num } from "./money.ts";
-import type { Policy } from "./types.ts";
+import { cents, filled, money, num } from "./money.ts";
+import type { Cur, Policy } from "./types.ts";
 
 /**
  * 港险已缴 / 待缴
@@ -14,6 +14,8 @@ import type { Policy } from "./types.ts";
  * paidOverride / unpaidOverride 非空时，只替换对应的那一项，另一项仍用自动结果。
  * 当年待缴始终用自动结果，没有单独的覆盖字段。
  *
+ * 已缴、待缴和当年待缴都先按分四舍五入。9 期 × 1059.30 是 9533.70，不是 9533.699999。
+ * 总览和港险页的合计都走 insuranceTotals，再经 formatInsuranceTotals 格式化。保单卡片用同一条 quotePolicy。
  * 保单不计入总资产，也不计入总收益。旧账本里已经存在的保险持仓仍按原「计入总资产」开关计价。
  */
 
@@ -83,11 +85,11 @@ export function quotePolicy(policy: Policy, today = new Date()): PremiumQuote {
     for (let offset = 0; offset < term; offset += 1) {
       const when = anniversary(effective, offset);
       if (when.getTime() <= todayDay) paidCount += 1;
-      else if (when.getFullYear() === today.getFullYear()) due += premium;
+      else if (when.getFullYear() === today.getFullYear()) due = cents(due + premium);
     }
-    paidAuto = paidCount * premium;
-    unpaidAuto = (term - paidCount) * premium;
-    dueThisYear = due;
+    paidAuto = cents(paidCount * premium);
+    unpaidAuto = cents((term - paidCount) * premium);
+    dueThisYear = cents(due);
     payments = term;
     paymentsPaid = paidCount;
   }
@@ -97,8 +99,8 @@ export function quotePolicy(policy: Policy, today = new Date()): PremiumQuote {
     paidAuto,
     unpaidAuto,
     dueThisYear,
-    paid: paidManual ? num(policy.paidOverride) : paidAuto,
-    unpaid: unpaidManual ? num(policy.unpaidOverride) : unpaidAuto,
+    paid: paidManual ? cents(num(policy.paidOverride)) : paidAuto,
+    unpaid: unpaidManual ? cents(num(policy.unpaidOverride)) : unpaidAuto,
     paidManual,
     unpaidManual,
     payments,
@@ -125,11 +127,11 @@ export function insuranceTotals(policies: Policy[], today = new Date()): Insuran
   for (const policy of policies) {
     const quote = quotePolicy(policy, today);
     if (quote.paid == null) paidGap = true;
-    else paid += quote.paid;
+    else paid = cents(paid + quote.paid);
     if (quote.unpaid == null) unpaidGap = true;
-    else unpaid += quote.unpaid;
+    else unpaid = cents(unpaid + quote.unpaid);
     if (quote.dueThisYear == null) dueGap = true;
-    else due += quote.dueThisYear;
+    else due = cents(due + quote.dueThisYear);
   }
   return {
     paid: paidGap ? null : paid,
@@ -137,4 +139,17 @@ export function insuranceTotals(policies: Policy[], today = new Date()): Insuran
     dueThisYear: dueGap ? null : due,
     incomplete: paidGap || unpaidGap || dueGap,
   };
+}
+
+/** One labeler for the overview and the insurance page, desktop and phone. */
+export function formatInsuranceTotals(policies: Policy[], today = new Date()): { paid: string; unpaid: string; due: string } {
+  const totals = insuranceTotals(policies, today);
+  const currencies = new Set(policies.map((policy) => policy.cur));
+  const cur: Cur | null = currencies.size === 1 ? [...currencies][0] : null;
+  const text = (value: number | null) => {
+    if (value == null) return "—";
+    if (cur) return money(value, cur);
+    return `${cents(value).toFixed(2)}（币种不同）`;
+  };
+  return { paid: text(totals.paid), unpaid: text(totals.unpaid), due: text(totals.dueThisYear) };
 }

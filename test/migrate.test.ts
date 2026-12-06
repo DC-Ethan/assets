@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mergeBackup, parseBackup } from "../app/src/domain/io.ts";
-import { quotePolicy } from "../app/src/domain/insurance.ts";
+import { insuranceTotals, quotePolicy } from "../app/src/domain/insurance.ts";
 import { migrateDoc } from "../app/src/domain/plan.ts";
 import { cents } from "../app/src/domain/money.ts";
 import { annualizedReturn, assetReturn, dualSettlement, hasJan1Snapshot, nativeFigures, portfolioReturns } from "../app/src/domain/returns.ts";
@@ -242,8 +242,9 @@ test("money rounds to cents and a low-buy dual uses spot versus strike", () => {
   assert.equal(blank?.pending, "direction");
   assert.equal(blank?.market, null);
   const row = assetReturn({ rate: "7", rateAuto: false, mode: "amt", disp: "USD", contrib: "", ret: "", years: "10", holds: [hold], cats: [], log: [], policies: [], snapshots: [] }, hold, new Date(2026, 11, 6));
-  assert.equal(row.yearAnnualNominal, true);
-  assert.equal(row.yearAnnual, 100);
+  assert.equal(row.nominalAnnual, 100);
+  assert.equal(row.yearAnnual, null);
+  assert.equal(row.pnl, -175);
 });
 
 test("merge warns when the same ticker arrives under another id", () => {
@@ -284,4 +285,11 @@ test("a policy counts the current year as paid only after its anniversary", () =
   assert.equal(overridden.paid, 1);
   assert.equal(overridden.unpaid, 3000);
   assert.equal(overridden.paidManual, true);
+  const awkward = quotePolicy({ ...policy, annualPremium: "1059.30", termYears: "10", effective: "2017-03-15" }, new Date(2025, 5, 1));
+  assert.equal(awkward.paymentsPaid, 9);
+  assert.equal(awkward.paid, 9533.7);
+  assert.equal(awkward.unpaid, 1059.3);
+  assert.notEqual(9 * 1059.3, 9533.7);
+  const summed = insuranceTotals([policy, { ...policy, id: "pol-2" }], new Date(2026, 1, 1));
+  assert.equal(summed.paid, 12000);
 });

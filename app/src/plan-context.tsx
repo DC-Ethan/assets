@@ -6,7 +6,7 @@ import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transfer
 import { localDate } from "./domain/money.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
-import { portfolioReturns, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
+import { portfolioReturns, setYearStartTotal, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
 import { BackupError } from "./domain/io.ts";
 import type { Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
@@ -39,6 +39,7 @@ interface PlanApi {
   setHoldingTab: (tab: HoldingTab) => void;
   online: boolean;
   refreshMsg: string;
+  refreshFailures: { name: string; message: string }[];
   refreshing: boolean;
   importNote: string;
   meta: Meta;
@@ -67,6 +68,7 @@ interface PlanApi {
   patchPol: (id: string, patch: Partial<Policy>) => void;
   removePol: (id: string) => Promise<void>;
   patchSnapshot: (id: string, patch: { nativeValue?: string; costBasis?: string }) => void;
+  setYearTotal: (total: string) => void;
   ensureCat: (name: string, cur: Cur) => void;
   patchCat: (id: string, patch: Partial<Cat>) => void;
   addCat: () => void;
@@ -108,6 +110,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
   const [holdingTab, setHoldingTab] = useState<HoldingTab>("holds");
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
   const [refreshMsg, setRefreshMsg] = useState("");
+  const [refreshFailures, setRefreshFailures] = useState<{ name: string; message: string }[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [importNote, setImportNote] = useState("");
   const [bgSync, setBgSyncState] = useState("unknown");
@@ -143,6 +146,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         const merged = mergePriceResult(docRef.current, result.doc);
         replaceDoc(merged);
         setRefreshMsg(result.message);
+        setRefreshFailures(result.failed);
         await saveEnvelope(merged);
       };
       try {
@@ -268,6 +272,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       setHoldingTab,
       online,
       refreshMsg,
+      refreshFailures,
       refreshing,
       importNote,
       meta,
@@ -332,6 +337,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         if (ok === "confirm") editPlan((plan) => removePolicy(plan, id));
       },
       patchSnapshot: (id, patch) => editPlan((plan) => upsertSnapshotItem(plan, new Date().getFullYear(), id, patch)),
+      setYearTotal: (total) => editPlan((plan) => setYearStartTotal(plan, new Date().getFullYear(), total)),
       removeHold: async (id) => {
         const ok = await ask({ title: "删除这只持仓？", body: "只从这台设备上删除。这只持仓的变更记录会一起删除。", confirmLabel: "删除", danger: true });
         if (ok === "confirm") editPlan((plan) => removeHolding(plan, id));
@@ -423,7 +429,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         updateMeta({ ...metaRef.current, bgSync: state });
       },
     }),
-    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, holdingTab, selectedId, online, refreshMsg, refreshing, importNote, meta, bgSync, catError, reminder, editPlan, replaceDoc, refresh, ask, markExported, updateMeta],
+    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, holdingTab, selectedId, online, refreshMsg, refreshFailures, refreshing, importNote, meta, bgSync, catError, reminder, editPlan, replaceDoc, refresh, ask, markExported, updateMeta],
   );
 
   return <PlanContext.Provider value={api}>{children}</PlanContext.Provider>;

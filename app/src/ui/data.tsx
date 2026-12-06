@@ -5,7 +5,7 @@ import { usePlan } from "../plan-context.tsx";
 import { Button, Field, TextInput } from "./bits.tsx";
 
 export function DataPage() {
-  const { doc, meta, refresh, refreshing, refreshMsg, exportJson, exportCsvFile, importText, mergeText, importNote, restoreDemo, clearAll, setCacheUrl, bgSync, setBgSync, online } = usePlan();
+  const { doc, meta, refresh, refreshing, refreshMsg, refreshFailures, exportJson, exportCsvFile, importText, mergeText, importNote, restoreDemo, clearAll, setCacheUrl, bgSync, setBgSync, online } = usePlan();
   const fileRef = useRef<HTMLInputElement>(null);
   const mergeRef = useRef<HTMLInputElement>(null);
   const checked = useRef(false);
@@ -33,6 +33,13 @@ export function DataPage() {
         </p>
         <Button className="mt-3 w-full" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在更新价格…" : "现在更新价格"}</Button>
         <p className="mt-2 min-h-5 text-sm leading-6 text-muted" aria-live="polite">{refreshMsg}</p>
+        {refreshFailures.length > 0 ? (
+          <ul className="mt-2 space-y-1 text-sm leading-6">
+            {refreshFailures.map((item) => (
+              <li key={item.name} className="rounded-2xl bg-clay/10 px-3 py-2 text-clay">{item.name}：{item.message}</li>
+            ))}
+          </ul>
+        ) : null}
         <ul className="mt-2 space-y-2 text-sm">
           {doc.plan.holds.filter((hold) => hold.priceMode === "auto" && hold.priceError).map((hold) => (
             <li key={hold.id} className="rounded-2xl bg-clay/10 px-3 py-2 text-clay">{hold.name || hold.ticker || "未命名"}：{hold.priceError} 单价仍是上次的数字。</li>

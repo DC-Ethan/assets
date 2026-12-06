@@ -186,6 +186,11 @@ export interface YearSnapshot {
   /** True after a manual edit. Auto-capture never overwrites an existing year. */
   manual: boolean;
   items: SnapshotItem[];
+  /**
+   * Optional 1 January portfolio total in the display currency.
+   * Used only when no item has a market value. Not added on top of per-asset figures.
+   */
+  totalDisp?: string;
 }
 
 export interface Cat {

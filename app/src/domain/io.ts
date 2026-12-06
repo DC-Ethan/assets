@@ -344,7 +344,10 @@ function readSnapshots(value: unknown, warnings: string[]): YearSnapshot[] {
         items.push({ id: text(row.id), nativeValue: text(row.nativeValue), costBasis: text(row.costBasis), qty: text(row.qty) });
       }
     }
-    rows.push({ year: item.year, takenAt: text(item.takenAt), manual: !!item.manual, items });
+    const row: YearSnapshot = { year: item.year, takenAt: text(item.takenAt), manual: !!item.manual, items };
+    const totalDisp = text(item.totalDisp).trim();
+    if (totalDisp) row.totalDisp = totalDisp;
+    rows.push(row);
   }
   return rows;
 }

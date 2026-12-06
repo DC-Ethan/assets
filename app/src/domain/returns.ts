@@ -29,8 +29,10 @@ import type { Cur, Hold, Plan, Section, SnapshotItem, YearSnapshot } from "./typ
  * - 总收益率 = 总收益额 / 成本。成本 ≤ 0 不算。
  * - 当年收益额（内部）= 当前（市值 − 成本）− 年初（市值 − 成本）。没有今年 1 月 1 日的快照时留空，不用打开当天的数冒充年初。
  * - 当年年化收益金额 = 当年收益额 ÷ 今年已过天数 × 365。今年已过天数含今天，1 月 1 日按 1 天。
- *   双币、稳定币填了年化率时，改为 本金 × 年化率，不再按市值外推。
+ *   这是按方向市值算出来的，可能行权的低买会是亏损。
+ *   双币、稳定币另有「名义年化」= 本金 × 年化率，只标在该项上，不加进总览合计。
  * - 当年收益率 = 当年收益额 / 年初市值。年初市值为 0 时，分母改为今年新增成本。分母仍为 0 则留空。
+ * - 也可以只填一个年初总资产（显示币种）。逐项市值都空着时，合计用这个总额；一旦某项填了市值，就按逐项算，不再把总额叠上去。
  *
  * 情景推演（配置页）
  * 月利率 = (1 + 年化收益率 / 100) ^ (1 / 12) − 1
@@ -187,10 +189,10 @@ export interface AssetReturn {
   /** Year-to-date profit in display currency. Null without a 1 January snapshot. */
   ytd: number | null;
   ytdRate: number | null;
-  /** 当年年化收益金额 in display currency. */
+  /** Mark-to-market 当年年化收益金额. Never the nominal APR amount. */
   yearAnnual: number | null;
-  /** True when yearAnnual is 本金 × 年化率 rather than the day-count extrapolation. */
-  yearAnnualNominal: boolean;
+  /** 本金 × 年化率, display currency. Separate from yearAnnual. */
+  nominalAnnual: number | null;
   market: number | null;
   cost: number | null;
   pending: boolean;
@@ -265,16 +267,18 @@ export function assetReturn(plan: Plan, hold: Hold, now = new Date()): AssetRetu
       ytdRate = addedDisp != null && addedDisp > 0 ? ytd / addedDisp : null;
     }
   }
-  const nominal = nominalAnnualNative(hold);
-  const yearAnnual = nominal != null ? toDisp(nominal, hold.cur, plan.disp, fxRate) : ytd == null ? null : cents((ytd / daysThisYear(now)) * 365);
+  const lumpOnly = !!yearStart && filled(yearStart.totalDisp) && !yearStart.items.some((row) => filled(row.nativeValue));
+  const ytdForAnnual = lumpOnly ? null : ytd;
+  const yearAnnual = ytdForAnnual == null ? null : cents((ytdForAnnual / daysThisYear(now)) * 365);
+  const nominalNative = nominalAnnualNative(hold);
   return {
     id: hold.id,
     pnl: toDisp(figures.pnl, hold.cur, plan.disp, fxRate),
     rate: figures.rate,
-    ytd,
-    ytdRate,
+    ytd: lumpOnly ? null : ytd,
+    ytdRate: lumpOnly ? null : ytdRate,
     yearAnnual,
-    yearAnnualNominal: nominal != null,
+    nominalAnnual: nominalNative == null ? null : toDisp(nominalNative, hold.cur, plan.disp, fxRate),
     market: toDisp(figures.market, hold.cur, plan.disp, fxRate),
     cost: toDisp(figures.cost, hold.cur, plan.disp, fxRate),
     pending,
@@ -327,16 +331,33 @@ export function portfolioReturns(plan: Plan, now = new Date()): ReturnReport {
   }
   const rate = pnlRows > 0 && cost > 0 ? pnl / cost : null;
   let ytdRate: number | null = null;
-  if (ytdRows > 0) {
+  let ytdTotal = ytdRows > 0 ? ytd : null;
+  let annualTotal = annualRows > 0 ? yearAnnual : null;
+  const lumpOnly = !!snapshot && filled(snapshot.totalDisp) && !snapshot.items.some((row) => filled(row.nativeValue));
+  if (lumpOnly && snapshot) {
+    let today = 0;
+    let anyMarket = false;
+    for (const row of assets) {
+      if (row.market == null) continue;
+      today = cents(today + row.market);
+      anyMarket = true;
+    }
+    if (anyMarket) {
+      const start = cents(num(snapshot.totalDisp));
+      ytdTotal = cents(today - start);
+      ytdRate = start > 0 ? ytdTotal / start : null;
+      annualTotal = cents((ytdTotal / daysThisYear(now)) * 365);
+    }
+  } else if (ytdRows > 0) {
     if (startMarket > 0) ytdRate = ytd / startMarket;
     else if (addedCost > 0) ytdRate = ytd / addedCost;
   }
   return {
     pnl: pnlRows > 0 ? pnl : null,
     rate,
-    ytd: ytdRows > 0 ? ytd : null,
+    ytd: ytdTotal,
     ytdRate,
-    yearAnnual: annualRows > 0 ? yearAnnual : null,
+    yearAnnual: annualTotal,
     assets,
     incomplete: assets.some((row) => row.pending || row.pnl == null),
     hasYearStart: hasJan1Snapshot(plan, now),
@@ -365,6 +386,21 @@ export function upsertSnapshotItem(plan: Plan, year: number, id: string, patch: 
   });
   const next: YearSnapshot = { ...snapshot, takenAt: `${year}-01-01T00:00`, manual: true, items };
   return { ...plan, snapshots: snapshots.map((row) => (row.year === year ? next : row)) };
+}
+
+/** A single 1 January portfolio total in display currency. Per-asset values, once filled, take over. */
+export function setYearStartTotal(plan: Plan, year: number, totalDisp: string): Plan {
+  const snapshots = [...(plan.snapshots ?? [])];
+  const current = snapshots.find((row) => row.year === year);
+  const next: YearSnapshot = {
+    year,
+    takenAt: `${year}-01-01T00:00`,
+    manual: true,
+    items: current?.items ?? [],
+    totalDisp,
+  };
+  const rest = snapshots.filter((row) => row.year !== year);
+  return { ...plan, snapshots: [...rest, next] };
 }
 
 export interface TrendPoint {

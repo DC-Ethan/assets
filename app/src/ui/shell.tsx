@@ -82,7 +82,7 @@ function RateRow() {
 }
 
 function Shell() {
-  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset } = usePlan();
+  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, refreshFailures, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset } = usePlan();
   const stale = bookNeedsRefresh(doc.plan);
   const [update, setUpdate] = useState<(() => Promise<void>) | null>(null);
   const [later, setLater] = useState(false);
@@ -136,7 +136,17 @@ function Shell() {
           </div>
         </header>
         <main className="px-4 py-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:pb-10">
-          <p className="mb-3 text-xs text-muted" aria-live="polite">{online ? "在线" : "离线"} · {saveLabel}{refreshMsg ? ` · ${refreshMsg}` : ""}</p>
+          <p className="mb-3 text-xs text-muted" aria-live="polite">{online ? "在线" : "离线"} · {saveLabel}</p>
+          {refreshFailures.length > 0 ? (
+            <details className="mb-3 rounded-2xl bg-gold/10 px-3 py-2 text-sm">
+              <summary className="cursor-pointer">{refreshMsg || `${refreshFailures.length} 项价格没有更新`}</summary>
+              <ul className="mt-2 space-y-1 text-xs leading-5">
+                {refreshFailures.map((item) => (
+                  <li key={item.name}>{item.name}：{item.message}</li>
+                ))}
+              </ul>
+            </details>
+          ) : refreshMsg ? <p className="mb-3 text-xs text-muted">{refreshMsg}</p> : null}
           {update && !later ? (
             <div className="card mb-3 px-4 py-3">
               <p className="text-sm leading-6">发现新版本。点「更新」后会重新载入页面，这台设备上的持仓会保留。不点则继续用现在这个版本。</p>
