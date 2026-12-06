@@ -1,6 +1,6 @@
 import { formatDec, mulDec, parseDec } from "./decimal.ts";
 import { openingLog } from "./ledger.ts";
-import { localDate } from "./money.ts";
+import { filled, localDate } from "./money.ts";
 import { APP_ID, SCHEMA_VERSION, SECTIONS, type Cat, type Cur, type Doc, type DualTerms, type Hold, type LedgerEntry, type Plan, type Policy, type Section, type StableTerms } from "./types.ts";
 
 export function createId(prefix: string): string {
@@ -80,7 +80,7 @@ export function upgradeHold(hold: Hold, fromLegacy: boolean): Hold {
   const next: Hold = { ...hold, section, costPx: hold.costPx ?? "", costBasis: hold.costBasis ?? "" };
   if (section === "dual" && !next.dual) next.dual = emptyDual(hold);
   if (section === "stable" && !next.stable) next.stable = emptyStable(hold);
-  if (section === "dual" && next.dual && !next.dual.principal) next.dual = { ...next.dual, principal: next.qty };
+  if (section === "dual" && next.dual) next.dual = normalizeDual({ ...next.dual, principal: next.dual.principal || next.qty });
   if (section === "stable" && next.stable && !next.stable.principal) next.stable = { ...next.stable, principal: next.qty };
   // v2 cash had no cost field. Face value becomes the cost so the return starts at 0 instead of "unknown".
   if (fromLegacy && section === "cash" && !next.costBasis && !next.costPx) next.costBasis = faceAmount(next);
@@ -96,10 +96,25 @@ export function upgradeHold(hold: Hold, fromLegacy: boolean): Hold {
   return next;
 }
 
+function normalizeDual(dual: DualTerms): DualTerms {
+  const next = { ...dual, spot: dual.spot ?? "" };
+  if (next.actualKind === "amount" && filled(next.actual) && filled(next.principal)) {
+    const principal = Number(String(next.principal).replace(/,/g, ""));
+    const amount = Number(String(next.actual).replace(/,/g, ""));
+    if (principal > 0 && Number.isFinite(amount)) {
+      const rate = (amount / principal) * 100;
+      next.actual = String(Math.round((rate + 1e-8) * 10000) / 10000);
+      next.actualKind = "rate";
+    }
+  }
+  return next;
+}
+
 export function needsMigration(doc: Doc): boolean {
   if (doc.version !== SCHEMA_VERSION) return true;
   if (!Array.isArray(doc.plan.policies) || !Array.isArray(doc.plan.snapshots)) return true;
-  return (doc.plan.holds ?? []).some((hold) => !hold.section);
+  if ((doc.plan.holds ?? []).some((hold) => !hold.section)) return true;
+  return (doc.plan.holds ?? []).some((hold) => hold.section === "dual" && hold.dual?.actualKind === "amount");
 }
 
 /**

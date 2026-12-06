@@ -6,6 +6,13 @@ import type { Cat, Hold, Plan, Policy, YearSnapshot } from "./types.ts";
  * Auto prices start empty so a refresh can fill them from the public quote file.
  */
 
+function soonDate(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + 3);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
 function yearOf(asOf: string): number {
   const year = Number(asOf.slice(0, 4));
   return Number.isInteger(year) && year > 1900 ? year : new Date().getFullYear();
@@ -77,12 +84,12 @@ export function demoHolds(): Hold[] {
         underlying: "BTC",
         principal: "1000",
         strike: "50000",
-        expiry: "2027-06-01",
+        expiry: soonDate(),
         apr: "10",
-        actual: "25",
-        actualKind: "amount",
+        actual: "2.5",
+        actualKind: "rate",
         platform: "示例交易所",
-        spot: "40000",
+        spot: "",
       },
     },
     {

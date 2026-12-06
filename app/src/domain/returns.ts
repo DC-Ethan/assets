@@ -12,10 +12,9 @@ import type { Cur, Hold, Plan, Section, SnapshotItem, YearSnapshot } from "./typ
  * - 美股、比特币、现金、其他：数量 × 现价。现价空着则该项未完成，不按 0。
  * - 美股收益 = 市值 − 成本 + 累计股息（税后）。股息留空按 0。
  * - 稳定币：本金 + 已填写的实际收益。没填实际收益时，市值等于本金。
- * - 双币：看方向和标的现价，不猜方向。
- *   低买：现价 < 行权价时，市值 = 本金 ÷ 行权价 × 现价 + 已知收益；现价 ≥ 行权价时，市值 = 本金 + 已知收益。
- *   高卖把比较方向反过来：现价 > 行权价时用「本金 ÷ 行权价 × 现价」，否则用本金。
- *   已知收益只在填写了实际收益时加上。方向、行权价或标的现价缺了，市值留空。
+ * - 双币全部手填，不看方向，也不用标的现价。
+ *   实际收益额 = 本金 × 实际收益率，按分四舍五入。市值 = 本金 + 实际收益额。
+ *   实际收益率留空时收益额按 0，市值等于本金。方向只是可选备注。
  * - 港险保单不进市值。标成旧项的「港险已缴保费」在用户确认保留之前也不计入。
  *
  * 成本
@@ -79,10 +78,9 @@ export function principalOf(hold: Hold): string {
 /** Actual profit already entered by hand. Null when the field is blank (unknown, not zero). */
 export function statedProfit(hold: Hold): number | null {
   if (hold.section === "dual" && hold.dual) {
-    if (!filled(hold.dual.actual) || !hold.dual.actualKind) return null;
+    if (!filled(hold.dual.actual)) return 0;
     const principal = num(principalOf(hold));
-    if (hold.dual.actualKind === "amount") return num(hold.dual.actual);
-    return (principal * num(hold.dual.actual)) / 100;
+    return cents((principal * num(hold.dual.actual)) / 100);
   }
   if (hold.section === "stable" && hold.stable) {
     if (!filled(hold.stable.actualAmount)) return null;
@@ -91,52 +89,17 @@ export function statedProfit(hold: Hold): number | null {
   return null;
 }
 
-export interface DualSettlement {
-  /** Why the formula cannot run. `null` when a value is available. */
-  pending: "direction" | "spot" | "strike" | null;
-  /** Principal / strike, in the underlying. */
-  coinQty: number | null;
-  /** Principal plus any filled profit, in the holding currency. */
-  cashBack: number | null;
-  /** Which branch today's spot selects. */
-  applied: "coin" | "cash" | null;
-  market: number | null;
-}
-
-export function isBtcName(underlying: string): boolean {
-  return /^(btc|bitcoin|xbt|比特币)$/i.test(underlying.trim());
-}
-
-/** Low-buy converts when spot is below the strike. High-sell converts when spot is above it. */
-export function dualSettlement(hold: Hold): DualSettlement | null {
-  if (hold.section !== "dual" || !hold.dual) return null;
-  const dual = hold.dual;
-  const empty: DualSettlement = { pending: "direction", coinQty: null, cashBack: null, applied: null, market: null };
-  if (!dual.direction) return empty;
-  const principal = num(principalOf(hold));
-  const strike = num(dual.strike);
-  const spot = num(dual.spot);
-  if (!(strike > 0)) return { ...empty, pending: "strike" };
+/** 实际收益额 = 本金 × 实际收益率，市值 = 本金 + 实际收益额。收益率是百分数，10 表示 10%。 */
+export function dualValue(hold: Hold): { principal: number; profit: number; market: number } | null {
+  if (hold.section !== "dual") return null;
+  if (!filled(principalOf(hold))) return null;
+  const principal = cents(num(principalOf(hold)));
   const profit = statedProfit(hold) ?? 0;
-  const coinQty = principal / strike;
-  const cashBack = cents(principal + profit);
-  if (!(spot > 0)) return { pending: "spot", coinQty, cashBack, applied: null, market: null };
-  const converted = cents(coinQty * spot + profit);
-  const convert = dual.direction === "low-buy" ? spot < strike : spot > strike;
-  return {
-    pending: null,
-    coinQty,
-    cashBack,
-    applied: convert ? "coin" : "cash",
-    market: convert ? converted : cashBack,
-  };
+  return { principal, profit, market: cents(principal + profit) };
 }
 
 export function nativeMarket(hold: Hold): number | null {
-  if (hold.section === "dual") {
-    const settlement = dualSettlement(hold);
-    return settlement?.market ?? null;
-  }
+  if (hold.section === "dual") return dualValue(hold)?.market ?? null;
   if (hold.section === "stable") {
     const stated = statedProfit(hold);
     const principal = num(principalOf(hold));

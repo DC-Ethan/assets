@@ -102,6 +102,61 @@ export function UsPage() {
   );
 }
 
+function DualList({ holds }: { holds: Hold[] }) {
+  const { openAsset, maskMoney } = usePlan();
+  if (holds.length === 0) return <p className="card px-4 py-6 text-sm leading-6 text-muted">还没有双币。添加后可以手填行权价、行权日、年化和实际收益率。</p>;
+  return (
+    <>
+      <div className="card hidden overflow-x-auto lg:block">
+        <table className="w-full min-w-[860px] text-sm">
+          <thead className="bg-paper text-left text-xs text-muted">
+            <tr>
+              <th className="px-3 py-3 font-medium">名称 / 标的</th>
+              <th className="px-2 py-3 text-right font-medium">本金</th>
+              <th className="px-2 py-3 font-medium">平台</th>
+              <th className="px-2 py-3 text-right font-medium">行权价</th>
+              <th className="px-2 py-3 font-medium">行权日</th>
+              <th className="px-2 py-3 text-right font-medium">年化</th>
+              <th className="px-2 py-3 text-right font-medium">实际收益率</th>
+            </tr>
+          </thead>
+          <tbody>
+            {holds.map((hold) => (
+              <tr key={hold.id} className="cursor-pointer border-t border-line hover:bg-paper" onClick={() => openAsset(hold.id)}>
+                <th className="px-3 py-3 text-left font-medium" scope="row">
+                  <span className="block truncate">{hold.name || "未命名"}</span>
+                  <span className="block truncate text-xs font-normal text-muted">{hold.dual?.underlying || "未填标的"}</span>
+                </th>
+                <td className="px-2 py-3 text-right tabular">{shown(hold.qty.trim() ? money(Number(hold.qty), hold.cur) : "—", maskMoney)}</td>
+                <td className="truncate px-2 py-3">{hold.dual?.platform || "—"}</td>
+                <td className="px-2 py-3 text-right tabular">{hold.dual?.strike || "—"}</td>
+                <td className="px-2 py-3 tabular">{hold.dual?.expiry || "—"}</td>
+                <td className="px-2 py-3 text-right tabular">{hold.dual?.apr ? `${hold.dual.apr}%` : "—"}</td>
+                <td className="px-2 py-3 text-right tabular">{hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ul className="grid gap-3 lg:hidden">
+        {holds.map((hold) => (
+          <li key={hold.id}>
+            <button type="button" className="card w-full px-4 py-4 text-left" onClick={() => openAsset(hold.id)}>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-medium">{hold.name || hold.dual?.underlying || "未命名"}</span>
+                <span className="tabular text-sm">{shown(hold.qty.trim() ? money(Number(hold.qty), hold.cur) : "—", maskMoney)}</span>
+              </div>
+              <p className="mt-1 text-xs text-muted">标的 {hold.dual?.underlying || "—"} · 平台 {hold.dual?.platform || "—"}</p>
+              <p className="mt-1 text-sm tabular">行权价 {hold.dual?.strike || "—"} · {hold.dual?.expiry || "未填日期"}</p>
+              <p className="mt-1 text-sm tabular">年化 {hold.dual?.apr ? `${hold.dual.apr}%` : "—"} · 实际收益率 {hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</p>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function CryptoPage() {
   const { doc, addPosition } = usePlan();
   const [tab, setTab] = useState<"btc" | "dual" | "stable">("btc");
@@ -122,7 +177,7 @@ export function CryptoPage() {
       <div className="flex justify-end">
         <Button onClick={() => addPosition(tab)}>{tab === "btc" ? "添加比特币" : tab === "dual" ? "添加双币" : "添加稳定币"}</Button>
       </div>
-      <AssetTable holds={holds} price={tab === "btc"} />
+      {tab === "dual" ? <DualList holds={holds} /> : <AssetTable holds={holds} price={tab === "btc"} />}
     </section>
   );
 }

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mergeBackup, parseBackup } from "../app/src/domain/io.ts";
+import { nextPremium, overviewCards } from "../app/src/domain/briefs.ts";
 import { insuranceTotals, quotePolicy } from "../app/src/domain/insurance.ts";
-import { migrateDoc } from "../app/src/domain/plan.ts";
+import { migrateDoc, needsMigration } from "../app/src/domain/plan.ts";
 import { cents } from "../app/src/domain/money.ts";
-import { annualizedReturn, assetReturn, dualSettlement, hasJan1Snapshot, nativeFigures, portfolioReturns } from "../app/src/domain/returns.ts";
+import { annualizedReturn, assetReturn, dualValue, hasJan1Snapshot, nativeFigures, portfolioReturns } from "../app/src/domain/returns.ts";
 import type { Doc, Plan, Policy } from "../app/src/domain/types.ts";
 
 /** Fictional v2 book. Every quantity is made up. */
@@ -202,7 +203,7 @@ test("portfolio return converts with one rate and cash cost stays flat", () => {
   assert.equal(annualizedReturn(1, null), null);
 });
 
-test("money rounds to cents and a low-buy dual uses spot versus strike", () => {
+test("dual profit is principal times the actual rate, rounded to cents", () => {
   assert.equal(cents(9533.699999), 9533.7);
   const hold = {
     id: "d",
@@ -212,39 +213,94 @@ test("money rounds to cents and a low-buy dual uses spot versus strike", () => {
     qty: "1000",
     px: "1",
     inc: true,
-    note: "",
+    note: "虚构",
     priceMode: "manual" as const,
     section: "dual" as const,
     dual: {
-      direction: "low-buy" as const,
+      direction: "" as const,
       underlying: "BTC",
       principal: "1000",
       strike: "50000",
-      expiry: "2027-06-01",
+      expiry: "2026-12-09",
       apr: "10",
-      actual: "25",
-      actualKind: "amount" as const,
+      actual: "2.5",
+      actualKind: "rate" as const,
       platform: "示例交易所",
-      spot: "40000",
+      spot: "",
     },
   };
-  const below = dualSettlement(hold);
-  assert.equal(below?.applied, "coin");
-  assert.equal(below?.market, 825);
-  assert.equal(below?.coinQty, 0.02);
-  const above = dualSettlement({ ...hold, dual: { ...hold.dual, spot: "60000" } });
-  assert.equal(above?.applied, "cash");
-  assert.equal(above?.market, 1025);
-  const flipped = dualSettlement({ ...hold, dual: { ...hold.dual, direction: "high-sell", spot: "60000" } });
-  assert.equal(flipped?.applied, "coin");
-  assert.equal(flipped?.market, 1225);
-  const blank = dualSettlement({ ...hold, dual: { ...hold.dual, direction: "" } });
-  assert.equal(blank?.pending, "direction");
-  assert.equal(blank?.market, null);
-  const row = assetReturn({ rate: "7", rateAuto: false, mode: "amt", disp: "USD", contrib: "", ret: "", years: "10", holds: [hold], cats: [], log: [], policies: [], snapshots: [] }, hold, new Date(2026, 11, 6));
-  assert.equal(row.nominalAnnual, 100);
-  assert.equal(row.yearAnnual, null);
-  assert.equal(row.pnl, -175);
+  assert.deepEqual(dualValue(hold), { principal: 1000, profit: 25, market: 1025 });
+  const awkward = dualValue({ ...hold, dual: { ...hold.dual, principal: "1000", actual: "2.55" }, qty: "1000" });
+  assert.equal(awkward?.profit, 25.5);
+  assert.equal(awkward?.market, 1025.5);
+  const blank = dualValue({ ...hold, dual: { ...hold.dual, actual: "" } });
+  assert.equal(blank?.profit, 0);
+  assert.equal(blank?.market, 1000);
+});
+
+test("an old dual that stored an actual amount becomes an actual rate", () => {
+  const doc: Doc = {
+    app: "asset-plan",
+    version: 3,
+    asOf: "2020-06-01",
+    plan: {
+      rate: "7",
+      rateAuto: false,
+      mode: "amt",
+      disp: "USD",
+      contrib: "",
+      ret: "",
+      years: "10",
+      holds: [{
+        id: "d",
+        name: "示例双币",
+        cat: "示例加密",
+        cur: "USD",
+        qty: "1000",
+        px: "1",
+        inc: true,
+        note: "",
+        priceMode: "manual",
+        section: "dual",
+        dual: { direction: "low-buy", underlying: "BTC", principal: "1000", strike: "50000", expiry: "2027-06-01", apr: "10", actual: "25", actualKind: "amount", platform: "示例交易所", spot: "40000" },
+      }],
+      cats: [],
+      log: [],
+      policies: [],
+      snapshots: [],
+    },
+  };
+  assert.equal(needsMigration(doc), true);
+  const next = migrateDoc(doc);
+  assert.equal(next.plan.holds[0].dual?.actualKind, "rate");
+  assert.equal(next.plan.holds[0].dual?.actual, "2.5");
+  assert.equal(next.plan.holds[0].dual?.direction, "low-buy");
+  assert.equal(dualValue(next.plan.holds[0])?.market, 1025);
+});
+
+test("overview cards flag crypto above target and a dual expiring within a week", () => {
+  const plan: Plan = {
+    rate: "7",
+    rateAuto: false,
+    mode: "pct",
+    disp: "USD",
+    contrib: "",
+    ret: "",
+    years: "10",
+    holds: [
+      { id: "d", name: "示例双币", cat: "加密", cur: "USD", qty: "1000", px: "1", inc: true, note: "", priceMode: "manual", section: "dual", dual: { direction: "", underlying: "BTC", principal: "1000", strike: "50000", expiry: "2026-12-09", apr: "10", actual: "2.5", actualKind: "rate", platform: "示例交易所", spot: "" } },
+      { id: "s", name: "示例稳定币", cat: "加密", cur: "USD", qty: "100", px: "1", inc: true, note: "", priceMode: "manual", section: "stable", stable: { platform: "示例协议", chain: "Ethereum", principal: "100", apr: "5", actualAmount: "1", period: "30 天", risk: "示例：合约风险" } },
+    ],
+    cats: [{ id: "c", name: "加密", cur: "USD", amt: "", pct: "5", cap: true, note: "" }],
+    log: [],
+    policies: [],
+    snapshots: [],
+  };
+  const cards = overviewCards(plan, new Date(2026, 11, 6));
+  assert.equal(cards.risk.overTarget, true);
+  assert.deepEqual(cards.risk.expiring.map((item) => item.expiry), ["2026-12-09"]);
+  assert.equal(cards.risk.stableRisks[0]?.risk, "示例：合约风险");
+  assert.equal(cards.crypto.market, 1126);
 });
 
 test("merge warns when the same ticker arrives under another id", () => {
@@ -273,6 +329,7 @@ test("a policy counts the current year as paid only after its anniversary", () =
     unpaidOverride: "",
     note: "",
   };
+  assert.deepEqual(nextPremium(policy, new Date(2026, 1, 1)), { date: "2026-03-15", amount: 1000 });
   const before = quotePolicy(policy, new Date(2026, 1, 1));
   assert.equal(before.paid, 6000);
   assert.equal(before.unpaid, 4000);

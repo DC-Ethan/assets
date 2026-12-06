@@ -2,7 +2,7 @@ import { money, pct, signedPct } from "../domain/money.ts";
 import { formatWhen } from "../domain/money.ts";
 import { holdingValue } from "../domain/summary.ts";
 import { rateOf } from "../domain/money.ts";
-import { formatInsuranceTotals } from "../domain/insurance.ts";
+import { overviewCards } from "../domain/briefs.ts";
 import { hasJan1Snapshot, sectionLabel, trendPoints } from "../domain/returns.ts";
 import type { Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
@@ -125,8 +125,8 @@ function YearStart({ open }: { open: boolean }) {
 }
 
 export function Overview() {
-  const { doc, summary, returns, maskMoney, restoreDemo, setAsOf, addPosition, patchHold, removeHold } = usePlan();
-  const premiums = formatInsuranceTotals(doc.plan.policies ?? []);
+  const { doc, summary, returns, maskMoney, restoreDemo, setAsOf, addPosition, patchHold, removeHold, setView } = usePlan();
+  const cards = overviewCards(doc.plan);
   const empty = doc.plan.holds.length === 0 && doc.plan.cats.length === 0 && (doc.plan.policies ?? []).length === 0;
   const legacy = doc.plan.holds.filter((hold) => hold.legacyPremium);
   const missingYearStart = !hasJan1Snapshot(doc.plan);
@@ -199,20 +199,46 @@ export function Overview() {
         <Allocation />
         <Trend />
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="加密占比" value={summary.cryptoShare == null ? "—" : pct(summary.cryptoShare)} detail={summary.cryptoValue == null ? "比特币、双币、稳定币" : shown(money(summary.cryptoValue, summary.disp), maskMoney)} />
-        <Stat label="现金占比" value={summary.cashShare == null ? "—" : pct(summary.cashShare)} detail={summary.cashValue == null ? "美元和人民币现金" : shown(money(summary.cashValue, summary.disp), maskMoney)} />
-        <Stat label="最大偏离" value={summary.largest ? shown(`${summary.largest.gap > 0 ? "超出" : "低于"} ${money(Math.abs(summary.largest.gap), summary.disp)}`, maskMoney) : "—"} detail={summary.largest ? summary.largest.name : "设定目标后显示"} />
-        <Stat label="可投 VOO 资金" value={shown(summary.vooDeployable == null ? "—" : money(summary.vooDeployable, summary.disp), maskMoney)} detail={summary.hasVooPool ? "美股池现值 + 上限溢出" : "到配置里打开「计入可投 VOO」"} />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <button type="button" className="card px-4 py-4 text-left" onClick={() => setView("us")}>
+          <h3 className="text-sm font-medium">美股概览</h3>
+          <p className="mt-2 text-xs text-muted">市值</p>
+          <p className="text-xl font-semibold tabular">{shown(cards.us.market == null ? "—" : money(cards.us.market, summary.disp), maskMoney)}</p>
+          <p className="mt-2 text-xs text-muted">收益</p>
+          <p className={`font-medium tabular ${maskMoney ? "" : tone(cards.us.pnl)}`}>{shown(cards.us.pnl == null ? "—" : money(cards.us.pnl, summary.disp), maskMoney)}</p>
+          <p className="mt-2 text-xs text-muted">累计税后股息</p>
+          <p className="tabular">{shown(cards.us.dividends == null ? "—" : money(cards.us.dividends, summary.disp), maskMoney)}</p>
+        </button>
+        <button type="button" className="card px-4 py-4 text-left" onClick={() => setView("crypto")}>
+          <h3 className="text-sm font-medium">加密概览</h3>
+          <p className="mt-2 text-xs text-muted">市值</p>
+          <p className="text-xl font-semibold tabular">{shown(cards.crypto.market == null ? "—" : money(cards.crypto.market, summary.disp), maskMoney)}</p>
+          <p className="mt-2 text-xs text-muted">占比</p>
+          <p className="font-medium tabular">{cards.crypto.share == null ? "—" : pct(cards.crypto.share)}</p>
+        </button>
+        <button type="button" className="card px-4 py-4 text-left" onClick={() => setView("cash")}>
+          <h3 className="text-sm font-medium">现金概览</h3>
+          <p className="mt-2 text-xs text-muted">市值</p>
+          <p className="text-xl font-semibold tabular">{shown(cards.cash.market == null ? "—" : money(cards.cash.market, summary.disp), maskMoney)}</p>
+          <p className="mt-2 text-xs text-muted">占比</p>
+          <p className="font-medium tabular">{cards.cash.share == null ? "—" : pct(cards.cash.share)}</p>
+        </button>
+        <button type="button" className="card px-4 py-4 text-left" onClick={() => setView("insurance")}>
+          <h3 className="text-sm font-medium">港险概览</h3>
+          <p className="mt-2 text-xs text-muted">{cards.insurance.count} 张保单 · 已缴 / 待缴 / 当年待缴</p>
+          <p className="mt-1 font-medium tabular">{shown(cards.insurance.paid, maskMoney)} · {shown(cards.insurance.unpaid, maskMoney)} · {shown(cards.insurance.due, maskMoney)}</p>
+          <p className="mt-2 text-xs leading-5 text-muted">
+            {cards.insurance.next ? `下一笔 ${cards.insurance.next.date} ${shown(money(cards.insurance.next.amount, cards.insurance.next.cur), maskMoney)}` : "没有未到的缴费日"}
+          </p>
+        </button>
+        <button type="button" className="card px-4 py-4 text-left sm:col-span-2 xl:col-span-2" onClick={() => setView("crypto")}>
+          <h3 className="text-sm font-medium">加密风险提醒</h3>
+          <p className="mt-2 text-sm leading-6">{cards.risk.overTarget ? `加密占比 ${cards.risk.share == null ? "" : pct(cards.risk.share)}，高于配置目标 ${cards.risk.target == null ? "" : pct(cards.risk.target)}。` : "加密占比没有超过配置目标。"}</p>
+          <p className="mt-1 text-sm leading-6">{cards.risk.expiring.length === 0 ? "未来 7 天没有到期的双币。" : `未来 7 天到期：${cards.risk.expiring.map((item) => `${item.label} ${item.expiry}`).join("、")}`}</p>
+          <p className="mt-1 text-sm leading-6">{cards.risk.stableRisks.length === 0 ? "稳定币理财没有填写风险点。" : cards.risk.stableRisks.map((item) => `${item.label}：${item.risk}`).join("；")}</p>
+        </button>
       </div>
-      {(doc.plan.policies ?? []).length > 0 ? (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Stat label="港险已缴" value={shown(premiums.paid, maskMoney)} detail="与港险页同一套合计" />
-          <Stat label="港险待缴" value={shown(premiums.unpaid, maskMoney)} detail="与港险页同一套合计" />
-          <Stat label="当年待缴" value={shown(premiums.due, maskMoney)} detail="与港险页同一套合计" />
-        </div>
-      ) : null}
-      <p className="text-xs leading-5 text-muted">港险已缴和待缴按各保单自己的币种直接相加，不换算。总资产不含保单保额。</p>
+      <p className="text-xs leading-5 text-muted">最大偏离和可投 VOO 资金在「配置」页。港险金额按各保单自己的币种相加，不换算。点卡片进入对应板块。</p>
       {missingYearStart ? null : <YearStart open={false} />}
       <CategoryBars />
     </div>

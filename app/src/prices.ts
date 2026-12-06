@@ -1,5 +1,4 @@
 import { EQUITY_LIVE_MS, LISTED_CACHE_MS, priceIsStale, trimPrice, trimRate } from "./domain/money.ts";
-import { isBtcName } from "./domain/returns.ts";
 import type { Doc, Hold, Plan } from "./domain/types.ts";
 import { canonicalTicker, isListedEquity } from "./domain/universe.ts";
 
@@ -429,14 +428,6 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
     }
   }
 
-  if (bitcoin) {
-    const spot = trimPrice(bitcoin.price);
-    plan.holds = plan.holds.map((hold) => {
-      if (hold.section !== "dual" || !hold.dual || !isBtcName(hold.dual.underlying)) return hold;
-      return { ...hold, dual: { ...hold.dual, spot } };
-    });
-  }
-
   plan.lastAttemptAt = new Date(now).toISOString();
   if (any) plan.lastFetchAt = new Date(now).toISOString();
   const parts: string[] = [];
@@ -457,8 +448,7 @@ export function mergePriceResult(current: Doc, refreshed: Doc): Doc {
   const holds = current.plan.holds.map((hold) => {
     const next = incoming.get(hold.id);
     if (!next || hold.priceMode !== "auto" || (hold.ticker ?? "") !== (next.ticker ?? "") || (hold.priceSource ?? "") !== (next.priceSource ?? "")) return hold;
-    const dual = hold.section === "dual" && next.dual ? { ...(hold.dual ?? next.dual), spot: next.dual.spot || hold.dual?.spot || "" } : hold.dual;
-    return { ...hold, px: next.px, lastPriceAt: next.lastPriceAt, priceError: next.priceError, priceStale: next.priceStale, quoteVia: next.quoteVia, dual };
+    return { ...hold, px: next.px, lastPriceAt: next.lastPriceAt, priceError: next.priceError, priceStale: next.priceStale, quoteVia: next.quoteVia };
   });
   const followRate = current.plan.rateAuto !== false;
   return {

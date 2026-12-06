@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { localStamp, money, signedPct } from "../domain/money.ts";
 import { entriesForHolding } from "../domain/ledger.ts";
-import { assetReturn, dualSettlement, nativeFigures, sectionLabel, trendPoints } from "../domain/returns.ts";
+import { assetReturn, dualValue, nativeFigures, sectionLabel, trendPoints } from "../domain/returns.ts";
 import type { Hold, Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { Area, Button, Field, Segmented, SelectInput, TextInput, Toggle } from "./bits.tsx";
@@ -17,24 +17,6 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "insurance", label: "港险" },
   { id: "other", label: "其他" },
 ];
-
-function DualNote({ hold }: { hold: Hold }) {
-  const settlement = dualSettlement(hold);
-  if (!settlement) return null;
-  if (settlement.pending === "direction") {
-    return <p className="rounded-xl bg-gold/15 px-3 py-2 text-sm leading-6">请补填方向（低买或高卖）。未填时不会猜测按哪一边估值。</p>;
-  }
-  if (settlement.pending === "strike") return <p className="text-sm text-muted">填了行权价之后，才能按「本金 ÷ 行权价 × 现价」估值。</p>;
-  if (settlement.pending === "spot") return <p className="text-sm text-muted">还没有标的现价，所以先不算双币市值。</p>;
-  const coin = settlement.coinQty == null ? "—" : settlement.coinQty.toLocaleString("zh-CN", { maximumFractionDigits: 8 });
-  const cash = settlement.cashBack == null ? "—" : money(settlement.cashBack, hold.cur);
-  const underlying = hold.dual?.underlying || "标的";
-  return (
-    <p className="rounded-xl bg-paper px-3 py-2 text-sm leading-6">
-      若今天到期将换成 {coin} {underlying}，或换回 {cash}。按现价，今天会{settlement.applied === "coin" ? "换成标的" : "换回本金"}。
-    </p>
-  );
-}
 
 function MiniTrend({ id }: { id: string }) {
   const { doc, maskMoney } = usePlan();
@@ -189,57 +171,54 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
                 </SelectInput>
               </Field>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="成本价" hint="每股或每单位。和成本总额二选一即可。">
-                <TextInput inputMode="decimal" value={hold.costPx ?? ""} onChange={(event) => patchHold(hold.id, { costPx: event.target.value })} />
-              </Field>
-              <Field label="成本总额" hint="填了就优先用它。">
-                <TextInput inputMode="decimal" value={hold.costBasis ?? ""} onChange={(event) => patchHold(hold.id, { costBasis: event.target.value })} />
-              </Field>
-            </div>
-            <Field label="现价" hint={hold.priceMode === "auto" ? "自动计价。刷新成功后会换成公开行情。" : "手动计价，刷新不会覆盖。"}>
-              <TextInput inputMode="decimal" value={hold.px} onChange={(event) => patchHold(hold.id, { px: event.target.value, priceMode: "manual" })} />
-            </Field>
+            {hold.section === "dual" ? null : (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="成本价" hint="每股或每单位。和成本总额二选一即可。">
+                    <TextInput inputMode="decimal" value={hold.costPx ?? ""} onChange={(event) => patchHold(hold.id, { costPx: event.target.value })} />
+                  </Field>
+                  <Field label="成本总额" hint="填了就优先用它。">
+                    <TextInput inputMode="decimal" value={hold.costBasis ?? ""} onChange={(event) => patchHold(hold.id, { costBasis: event.target.value })} />
+                  </Field>
+                </div>
+                <Field label="现价" hint={hold.priceMode === "auto" ? "自动计价。刷新成功后会换成公开行情。" : "手动计价，刷新不会覆盖。"}>
+                  <TextInput inputMode="decimal" value={hold.px} onChange={(event) => patchHold(hold.id, { px: event.target.value, priceMode: "manual" })} />
+                </Field>
+              </>
+            )}
             {hold.section === "dual" && hold.dual ? (
               <div className="grid gap-3 rounded-2xl border border-line p-3">
-                <Field label="方向">
-                  <SelectInput value={hold.dual.direction} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, direction: event.target.value === "high-sell" ? "high-sell" : event.target.value === "low-buy" ? "low-buy" : "" } })}>
-                    <option value="">请选择</option>
-                    <option value="low-buy">低买</option>
-                    <option value="high-sell">高卖</option>
-                  </SelectInput>
-                </Field>
+                <p className="text-xs leading-5 text-muted">全部手填。实际收益额 = 本金 × 实际收益率，市值 = 本金 + 实际收益额。方向不参与计算。</p>
                 <Field label="标的">
                   <TextInput value={hold.dual.underlying} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, underlying: event.target.value } })} />
                 </Field>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="行权价">
+                  <Field label="行权价格">
                     <TextInput inputMode="decimal" value={hold.dual.strike} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, strike: event.target.value } })} />
                   </Field>
                   <Field label="行权日期">
                     <TextInput type="date" value={hold.dual.expiry} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, expiry: event.target.value } })} />
                   </Field>
                 </div>
-                <Field label="标的现价" hint="和行权价同一单位。标的是比特币时，刷新会写入公开行情。">
-                  <TextInput inputMode="decimal" value={hold.dual.spot} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, spot: event.target.value } })} />
-                </Field>
-                <DualNote hold={hold} />
-                <Field label="名义年化收益率 %" hint="填了之后，当年年化收益额 = 本金 × 这个比率。">
-                  <TextInput inputMode="decimal" value={hold.dual.apr} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, apr: event.target.value } })} />
-                </Field>
-                <Field label="实际收益按">
-                  <SelectInput value={hold.dual.actualKind} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, actualKind: event.target.value === "rate" || event.target.value === "amount" ? event.target.value : "" } })}>
-                    <option value="">未填</option>
-                    <option value="amount">金额</option>
-                    <option value="rate">收益率 %</option>
-                  </SelectInput>
-                </Field>
-                <Field label="实际收益">
-                  <TextInput inputMode="decimal" value={hold.dual.actual} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, actual: event.target.value } })} />
-                </Field>
-                <Field label="平台">
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="年化收益率 %">
+                    <TextInput inputMode="decimal" value={hold.dual.apr} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, apr: event.target.value } })} />
+                  </Field>
+                  <Field label="实际收益率 %" hint="留空则收益额按 0。">
+                    <TextInput inputMode="decimal" value={hold.dual.actual} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, actual: event.target.value, actualKind: event.target.value.trim() ? "rate" : "" } })} />
+                  </Field>
+                </div>
+                <Field label="所在平台">
                   <TextInput value={hold.dual.platform} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, platform: event.target.value } })} />
                 </Field>
+                <Field label="方向（可选）" hint="只作备注，不改变市值。">
+                  <SelectInput value={hold.dual.direction} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, direction: event.target.value === "high-sell" ? "high-sell" : event.target.value === "low-buy" ? "low-buy" : "" } })}>
+                    <option value="">不填</option>
+                    <option value="low-buy">低买</option>
+                    <option value="high-sell">高卖</option>
+                  </SelectInput>
+                </Field>
+                <p className="text-sm tabular">实际收益额 {shown(dualValue(hold) ? money(dualValue(hold)!.profit, hold.cur) : "—", maskMoney)} · 市值 {shown(dualValue(hold) ? money(dualValue(hold)!.market, hold.cur) : "—", maskMoney)}</p>
               </div>
             ) : null}
             {hold.section === "stable" && hold.stable ? (
