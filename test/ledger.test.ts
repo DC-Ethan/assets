@@ -57,7 +57,7 @@ const v1 = {
 
 test("version 1 backup imports with an empty log and unchanged holdings", () => {
   const result = parseBackup(v1, new Date("2020-01-03T00:00:00Z"));
-  assert.equal(result.doc.version, 2);
+  assert.equal(result.doc.version, 3);
   assert.equal(result.doc.plan.log.length, 0);
   assert.equal(result.doc.plan.rateAuto, false);
   assert.equal(result.doc.plan.holds[0].qty, "2");
@@ -71,7 +71,7 @@ test("version 1 backup imports with an empty log and unchanged holdings", () => 
 test("on-device upgrade adds one labelled 期初 row and does not repeat it", () => {
   const stored = { app: "asset-plan" as const, version: 1, asOf: "2020-01-01", plan: plan({ holds: [...plan().holds, { id: "h0", name: "空仓", cat: "示例稳定币", cur: "USD", qty: "0", px: "1", inc: true, note: "", priceMode: "manual" }], log: undefined as never }) };
   const once = migrateDoc(stored);
-  assert.equal(once.version, 2);
+  assert.equal(once.version, 3);
   const opening = once.plan.log.filter((entry) => entry.origin === "opening");
   assert.deepEqual(opening.map((entry) => entry.id).sort(), [openingId("h1"), openingId("h2"), openingId("h3")].sort());
   assert.equal(opening.find((entry) => entry.holdingId === "h1")?.note, "");
@@ -153,12 +153,12 @@ test("a transfer writes two separate rows", () => {
   assert.equal(cash?.value, 34600);
 });
 
-test("exported version 2 json round-trips the log", () => {
+test("exported version 3 json round-trips the log", () => {
   const adjusted = adjustHolding(plan(), "h1", { direction: "out", qty: "5000", price: "6.72", note: "出金", at: "2020-06-01T15:30" }, "e1").plan;
   const doc: Doc = { app: "asset-plan", version: 2, asOf: "2020-06-01", plan: adjusted };
   const text = exportDoc(doc, new Date("2020-06-02T00:00:00Z"));
   const parsed = JSON.parse(text) as { version: number; plan: { log: { note: string; balance: string }[] } };
-  assert.equal(parsed.version, 2);
+  assert.equal(parsed.version, 3);
   assert.equal(parsed.plan.log[0].note, "出金");
   assert.equal(parsed.plan.log[0].balance, "3000");
   const back = parseBackup(JSON.parse(text));

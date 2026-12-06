@@ -1,6 +1,6 @@
 import { isEnvelope } from "./domain/io.ts";
-import { migrateDoc } from "./domain/plan.ts";
-import { STORAGE_DOC_KEY, STORAGE_META_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
+import { migrateDoc, needsMigration } from "./domain/plan.ts";
+import { IDB_BACKUP_KEY, STORAGE_BACKUP_KEY, STORAGE_DOC_KEY, STORAGE_META_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
 import { idbGet, idbSet } from "./idb.ts";
 
 export async function loadEnvelope(): Promise<Envelope | null> {
@@ -77,7 +77,36 @@ export async function saveMeta(meta: Meta): Promise<void> {
   }
 }
 
+/** Keep the first pre-v3 envelope. Later opens must not overwrite that backup. */
+export async function savePreMigrationBackup(envelope: Envelope): Promise<void> {
+  let idbHas = false;
+  try {
+    idbHas = (await idbGet(IDB_BACKUP_KEY)) != null;
+  } catch {
+    idbHas = false;
+  }
+  let localHas = false;
+  try {
+    localHas = localStorage.getItem(STORAGE_BACKUP_KEY) != null;
+  } catch {
+    localHas = false;
+  }
+  if (idbHas || localHas) return;
+  try {
+    localStorage.setItem(STORAGE_BACKUP_KEY, JSON.stringify(envelope));
+  } catch {
+    /* quota: the database copy below may still land */
+  }
+  try {
+    await idbSet(IDB_BACKUP_KEY, envelope);
+  } catch {
+    /* the localStorage copy is the fallback */
+  }
+}
+
 export async function loadMigrated(): Promise<Doc | null> {
   const envelope = await loadEnvelope();
-  return envelope ? migrateDoc(envelope.doc) : null;
+  if (!envelope) return null;
+  if (needsMigration(envelope.doc)) await savePreMigrationBackup(envelope);
+  return migrateDoc(envelope.doc);
 }

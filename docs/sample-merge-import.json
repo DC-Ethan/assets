@@ -1,0 +1,68 @@
+{
+  "app": "asset-plan",
+  "version": 3,
+  "note": "虚构合并示例。名字、数量、金额都是编的，不是任何人的账户。只含美股、双币和港险，导入时不会动其他板块。",
+  "usStocks": [
+    {
+      "id": "sample-voo",
+      "name": "示例标普ETF",
+      "cat": "美股",
+      "cur": "USD",
+      "qty": "0.137",
+      "px": "100",
+      "costPx": "80",
+      "platform": "示例券商",
+      "dividends": "12.50",
+      "inc": true,
+      "note": "虚构碎股",
+      "priceMode": "auto",
+      "priceSource": "equity",
+      "ticker": "VOO",
+      "section": "us"
+    }
+  ],
+  "dual": [
+    {
+      "id": "sample-dual",
+      "name": "示例双币",
+      "cat": "加密",
+      "cur": "USD",
+      "qty": "1000",
+      "px": "1",
+      "inc": true,
+      "note": "虚构产品，不是真实订单",
+      "priceMode": "manual",
+      "section": "dual",
+      "dual": {
+        "direction": "",
+        "underlying": "BTC",
+        "principal": "1000",
+        "strike": "50000",
+        "expiry": "2027-06-01",
+        "apr": "10",
+        "actual": "2.5",
+        "actualKind": "rate",
+        "platform": "示例交易所",
+        "spot": ""
+      }
+    }
+  ],
+  "insurance": [
+    {
+      "id": "sample-policy",
+      "holder": "示例甲",
+      "insured": "示例乙",
+      "beneficiary": "示例丙",
+      "name": "示例储蓄计划",
+      "type": "储蓄",
+      "coverage": "100000",
+      "cur": "USD",
+      "annualPremium": "2000",
+      "termYears": "5",
+      "effective": "2020-03-15",
+      "paidOverride": "",
+      "unpaidOverride": "",
+      "note": "虚构保单，没有保单号"
+    }
+  ]
+}

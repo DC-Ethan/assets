@@ -5,8 +5,9 @@ import { usePlan } from "../plan-context.tsx";
 import { Button, Field, TextInput } from "./bits.tsx";
 
 export function DataPage() {
-  const { doc, meta, refresh, refreshing, refreshMsg, exportJson, exportCsvFile, importText, importNote, restoreDemo, clearAll, setCacheUrl, bgSync, setBgSync, online } = usePlan();
+  const { doc, meta, refresh, refreshing, refreshMsg, refreshFailures, exportJson, exportCsvFile, importText, mergeText, importNote, restoreDemo, clearAll, setCacheUrl, bgSync, setBgSync, online } = usePlan();
   const fileRef = useRef<HTMLInputElement>(null);
+  const mergeRef = useRef<HTMLInputElement>(null);
   const checked = useRef(false);
   const [installed, setInstalled] = useState(false);
   const iphone = typeof navigator !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -32,6 +33,13 @@ export function DataPage() {
         </p>
         <Button className="mt-3 w-full" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在更新价格…" : "现在更新价格"}</Button>
         <p className="mt-2 min-h-5 text-sm leading-6 text-muted" aria-live="polite">{refreshMsg}</p>
+        {refreshFailures.length > 0 ? (
+          <ul className="mt-2 space-y-1 text-sm leading-6">
+            {refreshFailures.map((item) => (
+              <li key={item.name} className="rounded-2xl bg-clay/10 px-3 py-2 text-clay">{item.name}：{item.message}</li>
+            ))}
+          </ul>
+        ) : null}
         <ul className="mt-2 space-y-2 text-sm">
           {doc.plan.holds.filter((hold) => hold.priceMode === "auto" && hold.priceError).map((hold) => (
             <li key={hold.id} className="rounded-2xl bg-clay/10 px-3 py-2 text-clay">{hold.name || hold.ticker || "未命名"}：{hold.priceError} 单价仍是上次的数字。</li>
@@ -48,8 +56,12 @@ export function DataPage() {
           <Button onClick={() => void exportJson()}>导出 JSON</Button>
           <Button variant="outline" onClick={exportCsvFile}>导出 CSV</Button>
         </div>
-        <p className="mt-3 rounded-2xl bg-clay/10 px-3 py-3 text-sm leading-6 text-clay">导入会整份覆盖这台设备上的持仓、类别和变更记录，不能撤销。请先用上面的「导出 JSON」留一份备份。</p>
-        <Button className="mt-3" variant="outline" onClick={() => fileRef.current?.click()}>导入 JSON</Button>
+        <p className="mt-3 rounded-2xl bg-clay/10 px-3 py-3 text-sm leading-6 text-clay">「导入 JSON」会整份覆盖这台设备上的持仓、类别、保单和变更记录，不能撤销。请先用上面的「导出 JSON」留一份备份。</p>
+        <div className="mt-3 grid gap-2">
+          <Button variant="outline" onClick={() => fileRef.current?.click()}>导入 JSON</Button>
+          <Button variant="outline" onClick={() => mergeRef.current?.click()}>合并导入</Button>
+        </div>
+        <p className="mt-2 text-xs leading-5 text-muted">合并导入只吃文件里出现的板块，按 id 更新或新增，其他板块保持不动。确认前会先给你看新增和更新的条数。</p>
         <input
           ref={fileRef}
           type="file"
@@ -61,7 +73,18 @@ export function DataPage() {
             if (file) void file.text().then((text) => importText(text));
           }}
         />
-        {importNote ? <p className="mt-2 text-sm leading-6 text-muted">{importNote}</p> : null}
+        <input
+          ref={mergeRef}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void file.text().then((text) => mergeText(text));
+          }}
+        />
+        {importNote ? <p className="mt-2 text-sm leading-6 whitespace-pre-line text-muted">{importNote}</p> : null}
         <div className="mt-3 grid gap-2">
           <Button variant="outline" onClick={() => void restoreDemo()}>恢复示例数据</Button>
           <Button variant="danger" onClick={() => void clearAll()}>清空持仓和类别</Button>
@@ -90,9 +113,9 @@ export function DataPage() {
         <p className="mt-1 text-sm leading-6 text-muted">发现新版本时会请你点「更新」，然后重新载入页面。不点就继续用现在这个版本。持仓仍在这台设备上，不会因为更新被清掉。</p>
       </section>
       <section>
-        <h2 className="text-sm font-medium text-pine">每 8 小时</h2>
+        <h2 className="text-sm font-medium text-pine">价格多久更新</h2>
         <p className="mt-1 text-sm leading-6 text-muted">
-          打开页面时，如果距离上次成功已经满 8 小时，会自动拉价。手动价格不会被改掉。
+          公开行情文件每天由定时任务写一次，里面只有代码和价格，没有数量或金额。打开页面时，如果距离上次成功已经满 8 小时，仍会直接拉价。手动价格不会被改掉。
           {bgSync === "enabled" ? " 这台浏览器已登记后台同步。" : bgSync === "unsupported" ? " 这台浏览器没有后台定时同步，打开页面时仍会检查。" : bgSync === "denied" || bgSync === "failed" ? " 这台浏览器没有开启后台定时同步，打开页面时仍会检查。" : ""}
         </p>
         <details className="mt-3 rounded-2xl border border-line bg-card px-4 py-3 text-sm leading-6">

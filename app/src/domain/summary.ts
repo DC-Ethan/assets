@@ -1,5 +1,6 @@
-import { filled, fx, num, otherCur, rateOf } from "./money.ts";
-import type { Cat, Cur, Plan } from "./types.ts";
+import { cents, filled, fx, num, otherCur, rateOf } from "./money.ts";
+import { nativeMarket } from "./returns.ts";
+import type { Cat, Cur, Hold, Plan, Section } from "./types.ts";
 
 export interface ValueRow {
   counted: boolean;
@@ -52,14 +53,15 @@ export interface Summary {
   includedCount: number;
 }
 
-export function holdingValue(hold: { name: string; qty: string; px: string; inc: boolean; cur: Cur }, disp: Cur, rate: number | null): ValueRow {
-  const present = hold.name.trim() !== "" || hold.qty.trim() !== "" || hold.px.trim() !== "";
-  const native = filled(hold.px) ? num(hold.qty) * num(hold.px) : 0;
+export function holdingValue(hold: { name: string; qty: string; px: string; inc: boolean; cur: Cur; section?: Hold["section"]; costPx?: string; costBasis?: string; dual?: Hold["dual"]; stable?: Hold["stable"]; ticker?: string }, disp: Cur, rate: number | null): ValueRow {
+  const market = nativeMarket(hold as Hold);
+  const present = hold.name.trim() !== "" || hold.qty.trim() !== "" || hold.px.trim() !== "" || (hold.ticker ?? "").trim() !== "";
+  const native = market ?? 0;
   if (!present || hold.inc === false) return { counted: false, native, disp: null, pending: false, fxGap: false };
-  if (!filled(hold.px)) return { counted: true, native: 0, disp: null, pending: true, fxGap: false };
-  const converted = fx(native, hold.cur, disp, rate);
-  if (converted == null) return { counted: true, native, disp: null, pending: false, fxGap: true };
-  return { counted: true, native, disp: converted, pending: false, fxGap: false };
+  if (market == null) return { counted: true, native: 0, disp: null, pending: true, fxGap: false };
+  const converted = fx(market, hold.cur, disp, rate);
+  if (converted == null) return { counted: true, native: market, disp: null, pending: false, fxGap: true };
+  return { counted: true, native: market, disp: cents(converted), pending: false, fxGap: false };
 }
 
 function emptyBucket(): Bucket {
@@ -69,7 +71,7 @@ function emptyBucket(): Bucket {
 function addBucket(bucket: Bucket, row: ValueRow): void {
   if (row.pending) bucket.pending = true;
   else if (row.fxGap) bucket.fxGap = true;
-  else if (row.disp != null) bucket.value += row.disp;
+  else if (row.disp != null) bucket.value = cents(bucket.value + row.disp);
 }
 
 function bucketValue(bucket: Bucket): number | null {
@@ -84,12 +86,16 @@ export function inVooPool(cat: Cat): boolean {
   return cat.vooPool === true || (cat.vooPool !== false && legacyVooName(cat.name));
 }
 
-function isCrypto(name: string): boolean {
-  return name.includes("加密");
+function isCryptoHold(hold: { cat: string; section?: Section }): boolean {
+  if (hold.section === "btc" || hold.section === "dual" || hold.section === "stable") return true;
+  if (hold.section && hold.section !== "other") return false;
+  return hold.cat.includes("加密");
 }
 
-function isCash(name: string): boolean {
-  return name.includes("现金") && !name.includes("等价");
+function isCashHold(hold: { cat: string; section?: Section }): boolean {
+  if (hold.section === "cash") return true;
+  if (hold.section && hold.section !== "other") return false;
+  return hold.cat.includes("现金") && !hold.cat.includes("等价");
 }
 
 function hasTarget(cat: Cat, mode: Plan["mode"]): boolean {
@@ -135,8 +141,8 @@ export function summarize(plan: Plan): Summary {
     const bucket = byCat.get(key) ?? emptyBucket();
     addBucket(bucket, row);
     byCat.set(key, bucket);
-    if (isCrypto(hold.cat)) addBucket(crypto, row);
-    if (isCash(hold.cat)) addBucket(cash, row);
+    if (isCryptoHold(hold)) addBucket(crypto, row);
+    if (isCashHold(hold)) addBucket(cash, row);
     if (vooNames.has(hold.cat)) addBucket(voo, row);
   }
 

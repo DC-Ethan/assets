@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAt
 
 const buttonBase = "inline-flex items-center justify-center gap-2 rounded-xl text-base font-medium transition-colors disabled:pointer-events-none disabled:opacity-50";
 const variants = {
-  default: "bg-pine text-cream hover:bg-pine-2",
+  default: "bg-pine text-white hover:bg-pine-2",
   outline: "border border-line bg-card text-ink hover:bg-cream",
   ghost: "text-ink hover:bg-black/5",
   danger: "text-clay hover:bg-clay/10",
@@ -54,7 +54,7 @@ export function Segmented<T extends string>({ label, value, onChange, options }:
           type="button"
           role="radio"
           aria-checked={value === option.value}
-          className={value === option.value ? "min-h-9 rounded-full bg-pine px-3 text-sm text-cream" : "min-h-9 rounded-full px-3 text-sm text-muted"}
+          className={value === option.value ? "min-h-9 rounded-full bg-pine px-3 text-sm text-white" : "min-h-9 rounded-full px-3 text-sm text-muted"}
           onClick={() => onChange(option.value)}
         >
           {option.label}
