@@ -87,7 +87,7 @@ export function UsPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-base font-medium">美股</h2>
-          <p className="mt-1 text-sm leading-6 text-muted">代码、数量、成本价、现价。数量可以是碎股，例如 0.023。现价来自公开行情，每天至少会尝试更新一次。</p>
+          <p className="mt-1 text-sm leading-6 text-muted">代码、数量、成本价、现价、平台和税后累计股息。数量可以是碎股，例如 0.137。常见代码用每天的公开收盘价；不在那份宽泛名单里的，超过 24 小时才现拉。</p>
         </div>
         <Button onClick={() => addPosition("us")}>添加股票</Button>
       </div>

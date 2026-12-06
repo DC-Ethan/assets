@@ -2,12 +2,11 @@ import { clientsClaim } from "workbox-core";
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { NetworkFirst } from "workbox-strategies";
-import { priceIsStale } from "./domain/money.ts";
 import { migrateDoc, needsMigration } from "./domain/plan.ts";
 import type { Envelope } from "./domain/types.ts";
 import { idbGet, idbSet } from "./idb.ts";
+import { bookNeedsRefresh, mergePriceResult, refreshPrices, withRefreshLock } from "./prices.ts";
 import { savePreMigrationBackup } from "./storage.ts";
-import { mergePriceResult, refreshPrices, withRefreshLock } from "./prices.ts";
 
 declare global {
   interface Window {
@@ -48,7 +47,7 @@ async function refreshStored(force: boolean): Promise<void> {
       const stored = await idbGet<Envelope>("doc");
       if (!stored?.doc) return;
       if (needsMigration(stored.doc)) await savePreMigrationBackup(stored);
-      if (!force && !priceIsStale(stored.doc.plan.lastFetchAt)) return;
+      if (!force && !bookNeedsRefresh(stored.doc.plan)) return;
       const result = await refreshPrices(migrateDoc(stored.doc));
       const latestRaw = (await idbGet<Envelope>("doc")) ?? stored;
       const merged = mergePriceResult(migrateDoc(latestRaw.doc), result.doc);

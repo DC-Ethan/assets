@@ -1,4 +1,4 @@
-import { filled, fx, num, otherCur, rateOf } from "./money.ts";
+import { cents, filled, fx, num, otherCur, rateOf } from "./money.ts";
 import { nativeMarket } from "./returns.ts";
 import type { Cat, Cur, Hold, Plan, Section } from "./types.ts";
 
@@ -61,7 +61,7 @@ export function holdingValue(hold: { name: string; qty: string; px: string; inc:
   if (market == null) return { counted: true, native: 0, disp: null, pending: true, fxGap: false };
   const converted = fx(market, hold.cur, disp, rate);
   if (converted == null) return { counted: true, native: market, disp: null, pending: false, fxGap: true };
-  return { counted: true, native: market, disp: converted, pending: false, fxGap: false };
+  return { counted: true, native: market, disp: cents(converted), pending: false, fxGap: false };
 }
 
 function emptyBucket(): Bucket {
@@ -71,7 +71,7 @@ function emptyBucket(): Bucket {
 function addBucket(bucket: Bucket, row: ValueRow): void {
   if (row.pending) bucket.pending = true;
   else if (row.fxGap) bucket.fxGap = true;
-  else if (row.disp != null) bucket.value += row.disp;
+  else if (row.disp != null) bucket.value = cents(bucket.value + row.disp);
 }
 
 function bucketValue(bucket: Bucket): number | null {

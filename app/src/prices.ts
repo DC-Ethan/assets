@@ -1,5 +1,7 @@
-import { priceIsStale, trimPrice, trimRate } from "./domain/money.ts";
+import { EQUITY_LIVE_MS, LISTED_CACHE_MS, priceIsStale, trimPrice, trimRate } from "./domain/money.ts";
+import { isBtcName } from "./domain/returns.ts";
 import type { Doc, Hold, Plan } from "./domain/types.ts";
+import { canonicalTicker, isListedEquity } from "./domain/universe.ts";
 
 const EIGHT_HOURS = 8 * 60 * 60 * 1000;
 const TROY_OZ = 31.1034768;
@@ -113,19 +115,19 @@ export function explainFetchError(error: unknown): string {
   return "没有返回价格";
 }
 
-function cacheQuote(file: PriceCacheFile | null, key: string, now: number): { price: number; asOf: string; source: string } | null {
+function cacheQuote(file: PriceCacheFile | null, key: string, now: number, maxAge = EIGHT_HOURS): { price: number; asOf: string; source: string } | null {
   if (!file?.fetchedAt || !file.quotes) return null;
   const fetched = Date.parse(file.fetchedAt);
-  if (!Number.isFinite(fetched) || now - fetched > EIGHT_HOURS) return null;
+  if (!Number.isFinite(fetched) || now - fetched > maxAge) return null;
   const row = file.quotes[key];
   const price = Number(row?.price);
   if (!Number.isFinite(price) || price <= 0) return null;
   return { price, asOf: row.asOf || file.fetchedAt, source: row.source || "cache" };
 }
 
-function fromCache(files: PriceCacheFile[], key: string, via: string, now: number): Quote | null {
+function fromCache(files: PriceCacheFile[], key: string, via: string, now: number, maxAge = EIGHT_HOURS): Quote | null {
   for (const file of files) {
-    const row = cacheQuote(file, key, now);
+    const row = cacheQuote(file, key, now, maxAge);
     if (row) return { price: row.price, via, asOf: row.asOf, fromCache: true };
   }
   return null;
@@ -352,10 +354,21 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
   const rate = plan.rate.trim() ? Number(plan.rate) : null;
   const usdCny = rate != null && Number.isFinite(rate) && rate > 0 ? rate : null;
   const autos = plan.holds.filter((hold) => hold.priceMode === "auto");
-  const equities = await fetchEquities(
-    fetchImpl,
-    autos.filter((hold) => hold.priceSource === "equity").map((hold) => normalizeTicker(hold.ticker)).filter((ticker): ticker is string => !!ticker),
-  );
+  const equityHolds = autos.filter((hold) => hold.priceSource === "equity");
+  const needLive: string[] = [];
+  for (const hold of equityHolds) {
+    const ticker = canonicalTicker(normalizeTicker(hold.ticker));
+    if (!ticker) continue;
+    const listed = isListedEquity(ticker);
+    const cached = fromCache(caches, ticker, "价格缓存", now, listed ? LISTED_CACHE_MS : EIGHT_HOURS);
+    if (listed && cached && !drifted(hold.px, cached.price)) continue;
+    if (!listed) {
+      const updated = Date.parse(hold.lastPriceAt ?? "");
+      if (Number.isFinite(updated) && now - updated < EQUITY_LIVE_MS) continue;
+    }
+    needLive.push(ticker);
+  }
+  const equities = await fetchEquities(fetchImpl, needLive);
 
   let bitcoin: Quote | null = null;
   let bitcoinError = "";
@@ -389,9 +402,13 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
     const name = holdName(hold);
     try {
       if (hold.priceSource === "equity") {
-        const ticker = normalizeTicker(hold.ticker);
+        const ticker = canonicalTicker(normalizeTicker(hold.ticker));
         if (!ticker) throw new Error("代码只能包含字母、数字、点和横线");
-        const quote = equities.get(ticker) ?? acceptCache(fromCache(caches, ticker, "价格缓存", now), hold.px);
+        const listed = isListedEquity(ticker);
+        const freshUnlisted = !listed && hold.px.trim() !== "" && Number.isFinite(Date.parse(hold.lastPriceAt ?? "")) && now - Date.parse(hold.lastPriceAt ?? "") < EQUITY_LIVE_MS;
+        if (freshUnlisted && !equities.has(ticker)) continue;
+        const maxAge = listed ? LISTED_CACHE_MS : EIGHT_HOURS;
+        const quote = equities.get(ticker) ?? acceptCache(fromCache(caches, ticker, "价格缓存", now, maxAge), hold.px);
         if (!quote) throw new Error("没有拿到行情，已保留上次价格");
         applyQuote(hold, quote);
       } else if (hold.priceSource === "bitcoin") {
@@ -410,6 +427,14 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
       markStale(hold, message);
       failed.push({ name, message });
     }
+  }
+
+  if (bitcoin) {
+    const spot = trimPrice(bitcoin.price);
+    plan.holds = plan.holds.map((hold) => {
+      if (hold.section !== "dual" || !hold.dual || !isBtcName(hold.dual.underlying)) return hold;
+      return { ...hold, dual: { ...hold.dual, spot } };
+    });
   }
 
   plan.lastAttemptAt = new Date(now).toISOString();
@@ -432,7 +457,8 @@ export function mergePriceResult(current: Doc, refreshed: Doc): Doc {
   const holds = current.plan.holds.map((hold) => {
     const next = incoming.get(hold.id);
     if (!next || hold.priceMode !== "auto" || (hold.ticker ?? "") !== (next.ticker ?? "") || (hold.priceSource ?? "") !== (next.priceSource ?? "")) return hold;
-    return { ...hold, px: next.px, lastPriceAt: next.lastPriceAt, priceError: next.priceError, priceStale: next.priceStale, quoteVia: next.quoteVia };
+    const dual = hold.section === "dual" && next.dual ? { ...(hold.dual ?? next.dual), spot: next.dual.spot || hold.dual?.spot || "" } : hold.dual;
+    return { ...hold, px: next.px, lastPriceAt: next.lastPriceAt, priceError: next.priceError, priceStale: next.priceStale, quoteVia: next.quoteVia, dual };
   });
   const followRate = current.plan.rateAuto !== false;
   return {
@@ -449,6 +475,17 @@ export function mergePriceResult(current: Doc, refreshed: Doc): Doc {
       lastAttemptAt: refreshed.plan.lastAttemptAt,
     },
   };
+}
+
+export function bookNeedsRefresh(plan: Plan, now = Date.now()): boolean {
+  if (priceIsStale(plan.lastFetchAt, now)) return true;
+  return plan.holds.some((hold) => {
+    if (hold.priceMode !== "auto" || hold.priceSource !== "equity") return false;
+    const ticker = canonicalTicker(normalizeTicker(hold.ticker));
+    if (!ticker || isListedEquity(ticker)) return false;
+    const updated = Date.parse(hold.lastPriceAt ?? "");
+    return !Number.isFinite(updated) || now - updated >= EQUITY_LIVE_MS;
+  });
 }
 
 export { priceIsStale };

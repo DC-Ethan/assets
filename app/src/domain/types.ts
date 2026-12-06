@@ -81,6 +81,8 @@ export interface DualTerms {
   actualKind: "rate" | "amount" | "";
   /** 所在平台 */
   platform: string;
+  /** Latest public price of the underlying, same unit as `strike`. Empty until a quote or a manual fill. Not a holding quantity. */
+  spot: string;
 }
 
 /** 稳定币理财. Principal is also stored on the holding qty. */
@@ -127,6 +129,12 @@ export interface Hold {
    * Cash migrated from v2 gets the face amount written here so return starts at 0.
    */
   costBasis?: string;
+  /** Broker name for a US stock. */
+  platform?: string;
+  /** Cumulative dividends after tax, in `cur`. Blank counts as 0. */
+  dividends?: string;
+  /** Old premium row parked on upgrade so it is not double-counted until the user decides. */
+  legacyPremium?: boolean;
   dual?: DualTerms;
   stable?: StableTerms;
   extra?: Record<string, unknown>;

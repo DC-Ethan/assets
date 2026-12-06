@@ -2,7 +2,9 @@ import { formatDec, parseDec } from "./decimal.ts";
 import { isLocalStamp, orderEntry } from "./ledger.ts";
 import { localDate, localStamp } from "./money.ts";
 import { migrateDoc, upgradeHold } from "./plan.ts";
+import { nativeFigures } from "./returns.ts";
 import { holdingValue } from "./summary.ts";
+import { canonicalTicker } from "./universe.ts";
 import {
   APP_ID,
   SCHEMA_VERSION,
@@ -47,6 +49,9 @@ const HOLD_KEYS = new Set([
   "costBasis",
   "dual",
   "stable",
+  "platform",
+  "dividends",
+  "legacyPremium",
 ]);
 const CAT_KEYS = new Set(["id", "name", "cur", "amt", "pct", "cap", "note", "vooPool"]);
 const POLICY_KEYS = new Set(["id", "holder", "insured", "beneficiary", "name", "type", "coverage", "cur", "annualPremium", "termYears", "effective", "paidOverride", "unpaidOverride", "note"]);
@@ -123,6 +128,7 @@ function readDual(value: unknown): DualTerms | undefined {
     actual: text(value.actual),
     actualKind,
     platform: text(value.platform),
+    spot: text(value.spot),
   };
 }
 
@@ -168,6 +174,9 @@ function readHold(value: unknown, index: number, warnings: string[]): Hold {
   if (dual) hold.dual = dual;
   const stable = readStable(value.stable);
   if (stable) hold.stable = stable;
+  if (value.platform != null && hold.section !== "dual") hold.platform = text(value.platform);
+  if (value.dividends != null) hold.dividends = text(value.dividends);
+  if (value.legacyPremium === true) hold.legacyPremium = true;
   hold.extra = leftover(value, HOLD_KEYS);
   return hold;
 }
@@ -379,16 +388,35 @@ function csvCell(value: string): string {
 }
 
 export function exportCsv(doc: Doc): string {
-  const header = ["名称", "类别", "币种", "数量", "单价", "市值", "显示币种", "显示币种市值", "计入总资产", "计价", "代码", "来源", "备注"];
+  const header = ["名称", "类别", "币种", "数量", "单价", "市值", "成本", "累计股息", "收益", "显示币种", "显示币种市值", "计入总资产", "计价", "代码", "平台", "来源", "备注"];
   const rate = doc.plan.rate.trim() ? Number(doc.plan.rate.replace(/,/g, "")) : null;
   const fxRate = rate != null && Number.isFinite(rate) && rate > 0 ? rate : null;
   const lines = [header.join(",")];
   for (const hold of doc.plan.holds) {
     const value = holdingValue(hold, doc.plan.disp, fxRate);
-    const native = hold.px.trim() === "" ? "" : String(value.native);
+    const figures = nativeFigures(hold);
+    const native = figures.market == null ? "" : String(figures.market);
     const disp = value.counted && value.disp != null ? new Intl.NumberFormat("zh-CN", { style: "currency", currency: doc.plan.disp, currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value.disp) : "";
     lines.push(
-      [hold.name, hold.cat, hold.cur, hold.qty, hold.px, native, doc.plan.disp, disp, hold.inc ? "是" : "否", hold.priceMode === "auto" ? "自动" : "手动", hold.ticker ?? "", hold.quoteVia ?? "", hold.note]
+      [
+        hold.name,
+        hold.cat,
+        hold.cur,
+        hold.qty,
+        hold.px,
+        native,
+        figures.cost == null ? "" : String(figures.cost),
+        hold.dividends ?? "",
+        figures.pnl == null ? "" : String(figures.pnl),
+        doc.plan.disp,
+        disp,
+        hold.inc ? "是" : "否",
+        hold.priceMode === "auto" ? "自动" : "手动",
+        hold.ticker ?? "",
+        hold.platform ?? "",
+        hold.quoteVia ?? "",
+        hold.note,
+      ]
         .map(csvCell)
         .join(","),
     );
@@ -491,6 +519,23 @@ export function mergeBackup(current: Plan, raw: unknown): { plan: Plan; preview:
     }
     snapshots = [...byYear.values()];
     changes.push({ key: "snapshots", label: "年初快照", add, update });
+  }
+
+  if (Array.isArray(root.usStocks)) {
+    const incomingIds = new Set(root.usStocks.filter(isRecord).map((row) => text(row.id)));
+    const byTicker = new Map<string, { id: string }[]>();
+    for (const hold of holds) {
+      if (hold.section !== "us") continue;
+      const ticker = canonicalTicker((hold.ticker ?? "").trim().toUpperCase());
+      if (!ticker) continue;
+      const list = byTicker.get(ticker) ?? [];
+      list.push(hold);
+      byTicker.set(ticker, list);
+    }
+    for (const [ticker, rows] of byTicker) {
+      if (rows.length < 2 || !rows.some((row) => incomingIds.has(row.id))) continue;
+      warnings.push(`美股 ${ticker} 有 ${rows.length} 条不同 id，可能是重复持仓。`);
+    }
   }
 
   if (changes.length === 0) throw new BackupError("文件里没有可合并的板块。需要 usStocks、btc、dual、stable、cash、insurance 或 other 之一。");

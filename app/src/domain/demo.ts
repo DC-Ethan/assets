@@ -18,9 +18,11 @@ export function demoHolds(): Hold[] {
       name: "示例标普ETF",
       cat: "美股",
       cur: "USD",
-      qty: "0.023",
+      qty: "0.137",
       px: "450",
       costPx: "400",
+      platform: "示例券商",
+      dividends: "1.25",
       costBasis: "",
       inc: true,
       note: "虚构碎股。这是占位单价，公开行情成功后会换掉，不要当成真实持仓。",
@@ -80,6 +82,7 @@ export function demoHolds(): Hold[] {
         actual: "25",
         actualKind: "amount",
         platform: "示例交易所",
+        spot: "40000",
       },
     },
     {
@@ -181,13 +184,13 @@ function demoSnapshots(holds: Hold[], asOf: string): YearSnapshot[] {
   return [
     {
       year,
-      takenAt: `${year}-01-02T09:00`,
+      takenAt: `${year}-01-01T00:00`,
       manual: true,
       items: holds.map((hold) => ({
         id: hold.id,
         qty: hold.qty,
-        nativeValue: hold.id === "demo-voo" ? "9.2" : hold.id === "demo-sgov" ? "150" : hold.id === "demo-btc" ? "350" : hold.id === "demo-gold" ? "4800" : hold.section === "dual" ? "1000" : hold.section === "stable" ? "2000" : hold.qty,
-        costBasis: hold.costBasis || (hold.id === "demo-voo" ? "9.2" : hold.id === "demo-sgov" ? "150" : hold.id === "demo-gold" ? "5000" : hold.qty),
+        nativeValue: hold.id === "demo-voo" ? "54.8" : hold.id === "demo-sgov" ? "150" : hold.id === "demo-btc" ? "350" : hold.id === "demo-gold" ? "4800" : hold.section === "dual" ? "1000" : hold.section === "stable" ? "2000" : hold.qty,
+        costBasis: hold.costBasis || (hold.id === "demo-voo" ? "54.8" : hold.id === "demo-sgov" ? "150" : hold.id === "demo-gold" ? "5000" : hold.qty),
       })),
     },
   ];

@@ -5,8 +5,8 @@ import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.
 import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transferHoldings, type AdjustInput, type TransferInput } from "./domain/ledger.ts";
 import { localDate } from "./domain/money.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
-import { priceIsStale } from "./domain/money.ts";
-import { ensureYearSnapshot, portfolioReturns, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
+import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
+import { portfolioReturns, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
 import { BackupError } from "./domain/io.ts";
 import type { Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
@@ -131,7 +131,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
 
   const refresh = useCallback(
     async (force = false) => {
-      if (!force && !priceIsStale(docRef.current.plan.lastFetchAt)) return;
+      if (!force && !bookNeedsRefresh(docRef.current.plan)) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setRefreshMsg("离线，未更新价格");
         return;
@@ -167,7 +167,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
     Promise.all([loadMigrated(), loadMeta()])
       .then(([loaded, storedMeta]) => {
         if (cancel) return;
-        if (loaded) replaceDoc({ ...loaded, plan: ensureYearSnapshot(loaded.plan, new Date()) });
+        if (loaded) replaceDoc(loaded);
         setMeta(storedMeta);
         metaRef.current = storedMeta;
         setSaveLabel("已保存在这台设备");
@@ -186,7 +186,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
   useEffect(() => {
     if (!ready) return;
     const timer = window.setTimeout(() => {
-      if (navigator.onLine && priceIsStale(docRef.current.plan.lastFetchAt)) void refresh(false);
+      if (navigator.onLine && bookNeedsRefresh(docRef.current.plan)) void refresh(false);
     }, 60);
     return () => window.clearTimeout(timer);
   }, [ready, refresh]);
@@ -194,7 +194,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
   useEffect(() => {
     const onLine = () => setOnline(navigator.onLine);
     const onVisible = () => {
-      if (document.visibilityState === "visible" && navigator.onLine && priceIsStale(docRef.current.plan.lastFetchAt)) void refresh(false);
+      if (document.visibilityState === "visible" && navigator.onLine && bookNeedsRefresh(docRef.current.plan)) void refresh(false);
     };
     window.addEventListener("online", onLine);
     window.addEventListener("offline", onLine);
@@ -214,7 +214,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       loadMigrated().then((loaded) => {
         if (loaded) {
-          replaceDoc({ ...loaded, plan: ensureYearSnapshot(loaded.plan, new Date()) });
+          replaceDoc(loaded);
           setRefreshMsg("价格已在后台更新");
         }
       });

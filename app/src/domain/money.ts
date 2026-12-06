@@ -101,9 +101,31 @@ export function curLabel(cur: Cur): string {
 }
 
 const STALE_MS = 8 * 60 * 60 * 1000;
+/** Unlisted tickers are fetched live only after a day. Listed names come from the daily public file. */
+export const EQUITY_LIVE_MS = 24 * 60 * 60 * 1000;
+/** A once-a-day quote file is still usable the next morning. */
+export const LISTED_CACHE_MS = 36 * 60 * 60 * 1000;
 
 export function priceIsStale(lastFetchAt: string | undefined, now = Date.now()): boolean {
   if (!lastFetchAt) return true;
   const t = Date.parse(lastFetchAt);
   return !Number.isFinite(t) || now - t >= STALE_MS;
+}
+
+/**
+ * Round a money amount to cents (2 decimal places), half up.
+ * `9533.699999` becomes `9533.70`. A tiny epsilon absorbs binary dust before scaling.
+ */
+export function cents(amount: number): number {
+  if (!Number.isFinite(amount)) return amount;
+  const sign = amount < 0 ? -1 : 1;
+  const scaled = Math.round((Math.abs(amount) + 1e-8) * 100);
+  return (sign * scaled) / 100;
+}
+
+/** Day of year, 1 January = 1. Used as the divisor for the year-to-date annualization. */
+export function daysThisYear(now = new Date()): number {
+  const start = new Date(now.getFullYear(), 0, 1);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((today.getTime() - start.getTime()) / 86_400_000) + 1;
 }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { localStamp, money, signedPct } from "../domain/money.ts";
 import { entriesForHolding } from "../domain/ledger.ts";
-import { assetReturn, nativeFigures, sectionLabel, trendPoints } from "../domain/returns.ts";
+import { assetReturn, dualSettlement, nativeFigures, sectionLabel, trendPoints } from "../domain/returns.ts";
 import type { Hold, Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { Area, Button, Field, Segmented, SelectInput, TextInput, Toggle } from "./bits.tsx";
@@ -17,6 +17,24 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "insurance", label: "港险" },
   { id: "other", label: "其他" },
 ];
+
+function DualNote({ hold }: { hold: Hold }) {
+  const settlement = dualSettlement(hold);
+  if (!settlement) return null;
+  if (settlement.pending === "direction") {
+    return <p className="rounded-xl bg-gold/15 px-3 py-2 text-sm leading-6">请补填方向（低买或高卖）。未填时不会猜测按哪一边估值。</p>;
+  }
+  if (settlement.pending === "strike") return <p className="text-sm text-muted">填了行权价之后，才能按「本金 ÷ 行权价 × 现价」估值。</p>;
+  if (settlement.pending === "spot") return <p className="text-sm text-muted">还没有标的现价，所以先不算双币市值。</p>;
+  const coin = settlement.coinQty == null ? "—" : settlement.coinQty.toLocaleString("zh-CN", { maximumFractionDigits: 8 });
+  const cash = settlement.cashBack == null ? "—" : money(settlement.cashBack, hold.cur);
+  const underlying = hold.dual?.underlying || "标的";
+  return (
+    <p className="rounded-xl bg-paper px-3 py-2 text-sm leading-6">
+      若今天到期将换成 {coin} {underlying}，或换回 {cash}。按现价，今天会{settlement.applied === "coin" ? "换成标的" : "换回本金"}。
+    </p>
+  );
+}
 
 function MiniTrend({ id }: { id: string }) {
   const { doc, maskMoney } = usePlan();
@@ -72,7 +90,7 @@ function AdjustBox({ holding }: { holding: Hold }) {
       <Segmented label="方向" value={direction} onChange={setDirection} options={[{ value: "in", label: "增加" }, { value: "out", label: "减少" }]} />
       <div className="grid grid-cols-2 gap-2">
         <Field label="数量">
-          <TextInput inputMode="decimal" value={qty} placeholder="0.023" onChange={(event) => setQty(event.target.value)} />
+          <TextInput inputMode="decimal" value={qty} placeholder="0.137" onChange={(event) => setQty(event.target.value)} />
         </Field>
         <Field label="单价或汇率">
           <TextInput inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
@@ -124,19 +142,19 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
               <p className="mt-1 text-lg font-semibold tabular">{shown(native.market == null ? "—" : money(native.market, hold.cur), maskMoney)}</p>
             </article>
             <article className="rounded-2xl bg-paper px-3 py-3">
-              <p className="text-xs text-muted">总收益</p>
+              <p className="text-xs text-muted">总收益额</p>
               <p className={`mt-1 text-lg font-semibold tabular ${tone(row.pnl)}`}>{shown(row.pnl == null ? "—" : money(row.pnl, doc.plan.disp), maskMoney)}</p>
-              <p className={`text-xs tabular ${tone(row.rate)}`}>{shown(signedPct(row.rate), maskMoney)}</p>
+              <p className={`text-xs tabular ${tone(row.rate)}`}>{shown(signedPct(row.rate), maskMoney)} 总收益率</p>
             </article>
             <article className="rounded-2xl bg-paper px-3 py-3">
-              <p className="text-xs text-muted">当年收益</p>
-              <p className={`mt-1 font-semibold tabular ${tone(row.ytd)}`}>{shown(row.ytd == null ? "—" : money(row.ytd, doc.plan.disp), maskMoney)}</p>
-              <p className={`text-xs tabular ${tone(row.ytdRate)}`}>{shown(signedPct(row.ytdRate), maskMoney)}</p>
+              <p className="text-xs text-muted">当年年化收益额</p>
+              <p className={`mt-1 font-semibold tabular ${tone(row.yearAnnual)}`}>{shown(row.yearAnnual == null ? "—" : money(row.yearAnnual, doc.plan.disp), maskMoney)}</p>
+              <p className="text-xs text-muted">{row.yearAnnualNominal ? "本金 × 年化率" : "年初至今 ÷ 已过天数 × 365"}</p>
             </article>
             <article className="rounded-2xl bg-paper px-3 py-3">
-              <p className="text-xs text-muted">年化</p>
-              <p className="mt-1 font-semibold tabular">{shown(signedPct(row.annualized), maskMoney)}</p>
-              <p className="text-xs text-muted">{row.annualized == null ? (row.holdingDays != null && row.holdingDays < 30 ? "未满 30 天" : "没有变更日期") : `${row.holdingDays} 天`}</p>
+              <p className="text-xs text-muted">当年收益率</p>
+              <p className={`mt-1 font-semibold tabular ${tone(row.ytdRate)}`}>{shown(signedPct(row.ytdRate), maskMoney)}</p>
+              <p className="text-xs text-muted">年初至今收益 / 年初市值</p>
             </article>
           </div>
           <MiniTrend id={hold.id} />
@@ -145,9 +163,19 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
               <TextInput value={hold.name} onChange={(event) => patchHold(hold.id, { name: event.target.value })} />
             </Field>
             {hold.section === "us" ? (
-              <Field label="代码" hint="字母、数字、点和横线。碎股直接填数量。">
-                <TextInput value={hold.ticker ?? ""} placeholder="VOO" onChange={(event) => patchHold(hold.id, { ticker: event.target.value.toUpperCase(), priceSource: "equity", priceMode: "auto" })} />
-              </Field>
+              <>
+                <Field label="代码" hint="字母、数字、点和横线。碎股直接填数量，例如 0.137。">
+                  <TextInput value={hold.ticker ?? ""} placeholder="VOO" onChange={(event) => patchHold(hold.id, { ticker: event.target.value.toUpperCase(), priceSource: "equity", priceMode: "auto" })} />
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="平台" hint="例如示例券商。">
+                    <TextInput value={hold.platform ?? ""} placeholder="示例券商" onChange={(event) => patchHold(hold.id, { platform: event.target.value })} />
+                  </Field>
+                  <Field label="累计股息（税后）" hint="收益 = 市值 − 成本 + 这笔。留空当 0。">
+                    <TextInput inputMode="decimal" value={hold.dividends ?? ""} onChange={(event) => patchHold(hold.id, { dividends: event.target.value })} />
+                  </Field>
+                </div>
+              </>
             ) : null}
             <div className="grid grid-cols-2 gap-3">
               <Field label={hold.section === "dual" || hold.section === "stable" ? "本金" : "数量"}>
@@ -191,7 +219,11 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
                     <TextInput type="date" value={hold.dual.expiry} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, expiry: event.target.value } })} />
                   </Field>
                 </div>
-                <Field label="名义年化收益率 %" hint="手填，不参与总收益计算。">
+                <Field label="标的现价" hint="和行权价同一单位。标的是比特币时，刷新会写入公开行情。">
+                  <TextInput inputMode="decimal" value={hold.dual.spot} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, spot: event.target.value } })} />
+                </Field>
+                <DualNote hold={hold} />
+                <Field label="名义年化收益率 %" hint="填了之后，当年年化收益额 = 本金 × 这个比率。">
                   <TextInput inputMode="decimal" value={hold.dual.apr} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, apr: event.target.value } })} />
                 </Field>
                 <Field label="实际收益按">

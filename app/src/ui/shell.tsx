@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { priceIsStale } from "../domain/money.ts";
+import { bookNeedsRefresh } from "../prices.ts";
 import type { Cur } from "../domain/types.ts";
 import { PlanProvider, usePlan, type AskOptions, type ViewId } from "../plan-context.tsx";
 import { subscribeUpdate } from "../pwa.ts";
@@ -83,7 +83,7 @@ function RateRow() {
 
 function Shell() {
   const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset } = usePlan();
-  const stale = doc.plan.holds.some((hold) => hold.priceMode === "auto") && priceIsStale(doc.plan.lastFetchAt);
+  const stale = bookNeedsRefresh(doc.plan);
   const [update, setUpdate] = useState<(() => Promise<void>) | null>(null);
   const [later, setLater] = useState(false);
   const [more, setMore] = useState(false);

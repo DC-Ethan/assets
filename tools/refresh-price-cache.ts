@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { PUBLIC_EQUITIES } from "../app/src/domain/universe.ts";
 
 const targets = [path.resolve("app/public/price-cache.json"), path.resolve("price-cache.json")];
 
@@ -39,15 +40,37 @@ async function collect() {
   } catch (error) {
     errors.push({ name: "USD/CNY", message: error instanceof Error ? error.message : "failed" });
   }
-  for (const symbol of ["VOO", "SGOV"]) {
+  const symbols = [...PUBLIC_EQUITIES];
+  for (let i = 0; i < symbols.length; i += 20) {
+    const batch = symbols.slice(i, i + 20);
     try {
-      const payload = await json(`https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=${symbol}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=0&output=json`);
+      const payload = await json(`https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=${batch.map(encodeURIComponent).join("%7C")}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=0&output=json`);
       const list = (payload as { FormattedQuoteResult?: { FormattedQuote?: { symbol?: string; code?: number; last?: string; last_time?: string }[] } }).FormattedQuoteResult?.FormattedQuote ?? [];
-      const row = list.find((item) => String(item.symbol ?? "").toUpperCase() === symbol && item.code === 0);
-      const price = Number(String(row?.last ?? "").replace(/,/g, ""));
-      if (price > 0) quotes[symbol] = { price, source: "cnbc", currency: "USD", asOf: row?.last_time || now };
+      for (const symbol of batch) {
+        const row = list.find((item) => String(item.symbol ?? "").toUpperCase() === symbol && item.code === 0);
+        const price = Number(String(row?.last ?? "").replace(/,/g, ""));
+        if (price > 0) quotes[symbol] = { price, source: "cnbc", currency: "USD", asOf: row?.last_time || now };
+        else errors.push({ name: symbol, message: "no last price" });
+      }
     } catch (error) {
-      errors.push({ name: symbol, message: error instanceof Error ? error.message : "failed" });
+      for (const symbol of batch) if (!quotes[symbol]) errors.push({ name: symbol, message: error instanceof Error ? error.message : "failed" });
+    }
+  }
+  const missing = symbols.filter((symbol) => !quotes[symbol]);
+  if (missing.length) {
+    try {
+      const body = await text(`https://qt.gtimg.cn/q=${missing.map((symbol) => `us${symbol}`).join(",")}`);
+      for (const symbol of missing) {
+        const match = body.match(new RegExp(`v_us${symbol.replace(".", "\\.")}="([^"]*)"`, "i"));
+        const price = Number(match?.[1].split("~")[3]);
+        if (price > 0) {
+          quotes[symbol] = { price, source: "gtimg", currency: "USD", asOf: now };
+          const index = errors.findIndex((item) => item.name === symbol);
+          if (index >= 0) errors.splice(index, 1);
+        }
+      }
+    } catch (error) {
+      errors.push({ name: "equity-backup", message: error instanceof Error ? error.message : "failed" });
     }
   }
   try {

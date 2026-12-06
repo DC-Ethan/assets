@@ -54,7 +54,12 @@ export function emptyDual(hold?: Pick<Hold, "name" | "qty">): DualTerms {
     actual: "",
     actualKind: "",
     platform: "",
+    spot: "",
   };
+}
+
+export function isLegacyPremiumHold(hold: Pick<Hold, "name" | "cat" | "note">): boolean {
+  return /已缴保费|保费已缴|港险已缴|已缴港险/.test(`${hold.name}\n${hold.cat}\n${hold.note}`);
 }
 
 export function emptyStable(hold?: Pick<Hold, "qty">): StableTerms {
@@ -79,6 +84,15 @@ export function upgradeHold(hold: Hold, fromLegacy: boolean): Hold {
   if (section === "stable" && next.stable && !next.stable.principal) next.stable = { ...next.stable, principal: next.qty };
   // v2 cash had no cost field. Face value becomes the cost so the return starts at 0 instead of "unknown".
   if (fromLegacy && section === "cash" && !next.costBasis && !next.costPx) next.costBasis = faceAmount(next);
+  if (fromLegacy && isLegacyPremiumHold(hold)) {
+    next.section = "insurance";
+    next.legacyPremium = true;
+    next.inc = false;
+  }
+  if (next.section === "us") {
+    next.platform = next.platform ?? "";
+    next.dividends = next.dividends ?? "";
+  }
   return next;
 }
 
