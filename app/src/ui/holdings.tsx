@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { previewCostSentence } from "../domain/cost.ts";
 import { formatDec, parseDec } from "../domain/decimal.ts";
 import { suggestCounter } from "../domain/ledger.ts";
 import { formatWhen, localStamp, money } from "../domain/money.ts";
@@ -17,6 +18,7 @@ function AdjustForm({ holding, onClose }: { holding: Hold; onClose: () => void }
   const [note, setNote] = useState("");
   const [at, setAt] = useState(() => localStamp());
   const [error, setError] = useState("");
+  const preview = previewCostSentence(holding, direction, qty, price);
   const balance = (() => {
     const base = parseDec(holding.qty) ?? 0n;
     const delta = parseDec(qty);
@@ -40,8 +42,8 @@ function AdjustForm({ holding, onClose }: { holding: Hold; onClose: () => void }
       <Field label="数量">
         <TextInput inputMode="decimal" value={qty} placeholder="5000" onChange={(event) => setQty(event.target.value)} />
       </Field>
-      <Field label="单价 / 汇率" hint="可以不填。填写后只记在这笔记录上，不会改这只持仓的单价。">
-        <TextInput inputMode="decimal" value={price} placeholder="6.72" onChange={(event) => setPrice(event.target.value)} />
+      <Field label="单价 / 汇率" hint="可以不填。填了就按加权平均重算成本价，不会改现价。留空则成本价不变。">
+        <TextInput inputMode="decimal" value={price} placeholder="80" onChange={(event) => setPrice(event.target.value)} />
       </Field>
       <Field label="日期">
         <TextInput type="datetime-local" value={at} onChange={(event) => setAt(event.target.value)} />
@@ -53,6 +55,7 @@ function AdjustForm({ holding, onClose }: { holding: Hold; onClose: () => void }
         {balance == null ? "填好数量后，这里显示调整后的结余。" : `调整后数量 ${balance}`}
         {counter ? ` · 对应 ${counter}` : ""}
       </p>
+      {preview ? <p className="text-sm tabular text-pine">{preview}</p> : null}
       {error ? <p className="text-sm text-clay">{error}</p> : null}
       <div className="grid grid-cols-2 gap-2">
         <Button variant="outline" onClick={onClose}>取消</Button>
@@ -269,7 +272,7 @@ export function TransferSheet({ onClose }: { onClose: () => void }) {
           <Field label="转出数量">
             <TextInput inputMode="decimal" value={outQty} placeholder="5000" onChange={(event) => updateOut(event.target.value)} />
           </Field>
-          <Field label="汇率" hint="可以不填。填了也只写在两条记录上。">
+          <Field label="汇率" hint="只记在两条流水上，不当成成交单价。两边的单位成本保持不变，总成本随数量变。">
             <TextInput inputMode="decimal" value={rate} placeholder="6.72" onChange={(event) => updateRate(event.target.value)} />
           </Field>
           <Field label="转入数量" hint="汇率变化时会先填一个乘积，你改过之后就不再覆盖。">

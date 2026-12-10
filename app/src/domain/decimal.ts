@@ -36,6 +36,16 @@ export function mulDec(a: bigint, b: bigint): bigint {
   return neg ? -rounded : rounded;
 }
 
+/** Divide two fixed-scale integers. Null when the divisor is 0. Half away from zero. */
+export function divDec(a: bigint, b: bigint): bigint | null {
+  if (b === 0n) return null;
+  const neg = (a < 0n) !== (b < 0n);
+  const dividend = (a < 0n ? -a : a) * BASE;
+  const divisor = b < 0n ? -b : b;
+  const rounded = (dividend + divisor / 2n) / divisor;
+  return neg ? -rounded : rounded;
+}
+
 export function cmpDec(a: bigint, b: bigint): number {
   return a === b ? 0 : a > b ? 1 : -1;
 }
