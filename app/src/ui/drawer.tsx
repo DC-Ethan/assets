@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { previewCostSentence } from "../domain/cost.ts";
 import { localStamp, money, signedPct } from "../domain/money.ts";
 import { entriesForHolding } from "../domain/ledger.ts";
 import { assetReturn, dualValue, nativeFigures, sectionLabel, trendPoints } from "../domain/returns.ts";
@@ -53,6 +54,7 @@ function AdjustBox({ holding }: { holding: Hold }) {
   const [note, setNote] = useState("");
   const [at, setAt] = useState(() => localStamp());
   const [error, setError] = useState("");
+  const preview = previewCostSentence(holding, direction, qty, price);
   return (
     <form
       className="grid gap-3 rounded-2xl bg-paper p-3"
@@ -69,15 +71,17 @@ function AdjustBox({ holding }: { holding: Hold }) {
       }}
     >
       <h3 className="text-sm font-medium">记一笔调仓</h3>
+      <p className="text-xs leading-5 text-muted">填了成交单价就按加权平均重算成本价，现价不动。单价留空则成本价保持不变。减仓不改剩下的成本价；卖光后保留成本价，总成本归零。</p>
       <Segmented label="方向" value={direction} onChange={setDirection} options={[{ value: "in", label: "增加" }, { value: "out", label: "减少" }]} />
       <div className="grid grid-cols-2 gap-2">
         <Field label="数量">
           <TextInput inputMode="decimal" value={qty} placeholder="0.137" onChange={(event) => setQty(event.target.value)} />
         </Field>
-        <Field label="单价或汇率">
+        <Field label="单价或汇率" hint="这里当成这只持仓的成交单价。换汇汇率请用现金页的「换汇 / 出金」。">
           <TextInput inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
         </Field>
       </div>
+      {preview ? <p className="text-sm tabular text-pine">{preview}</p> : null}
       <Field label="日期">
         <TextInput type="datetime-local" value={at} onChange={(event) => setAt(event.target.value)} />
       </Field>
@@ -91,7 +95,8 @@ function AdjustBox({ holding }: { holding: Hold }) {
 }
 
 export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }) {
-  const { doc, maskMoney, patchHold, removeHold, ensureCat } = usePlan();
+  const { doc, maskMoney, patchHold, commitQty, removeHold, ensureCat } = usePlan();
+  const qtyAtFocus = useRef<string | null>(null);
   const hold = doc.plan.holds.find((item) => item.id === id);
   if (!hold) {
     return (
@@ -161,8 +166,20 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
               </>
             ) : null}
             <div className="grid grid-cols-2 gap-3">
-              <Field label={hold.section === "dual" || hold.section === "stable" ? "本金" : "数量"}>
-                <TextInput inputMode="decimal" value={hold.qty} onChange={(event) => patchHold(hold.id, { qty: event.target.value })} />
+              <Field label={hold.section === "dual" || hold.section === "stable" ? "本金" : "数量"} hint="改完后点到别处。数量变了会记一条空备注；单位成本不变，总成本跟着变。">
+                <TextInput
+                  inputMode="decimal"
+                  value={hold.qty}
+                  onFocus={() => {
+                    qtyAtFocus.current = hold.qty;
+                  }}
+                  onChange={(event) => patchHold(hold.id, { qty: event.target.value })}
+                  onBlur={(event) => {
+                    if (qtyAtFocus.current == null) return;
+                    commitQty(hold.id, qtyAtFocus.current, event.target.value);
+                    qtyAtFocus.current = null;
+                  }}
+                />
               </Field>
               <Field label="币种">
                 <SelectInput value={hold.cur} onChange={(event) => patchHold(hold.id, { cur: event.target.value === "USD" ? "USD" : "CNY" })}>

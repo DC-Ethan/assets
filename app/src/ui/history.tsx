@@ -36,8 +36,8 @@ export function HistoryList({ entries, showHolding }: { entries: LedgerEntry[]; 
     const pair = entry.pairId ? "另一边的记录不会自动删除。" : "";
     const ok = window.confirm(
       revert
-        ? `删除并回滚数量？\n会按这笔${entry.direction === "out" ? "卖出" : "增加"} ${entry.qty} 调整「${name}」现在的数量。其他记录上的结余不会重算。${pair}`
-        : `只删除这条记录？\n「${name}」的当前数量保持不变。${pair}`,
+        ? `删除并回滚数量？\n会按这笔${entry.direction === "out" ? "卖出" : "增加"} ${entry.qty} 调整「${name}」现在的数量，并重算成本。最近一笔带成交单价的买入，会把这笔成本从总额里减回去。减仓、没填单价，或这笔之后还有别的变动，则单位成本保持不变。其他记录上的结余不会重算。${pair}`
+        : `只删除这条记录？\n「${name}」的当前数量和成本价保持不变。${pair}`,
     );
     if (!ok) return;
     await deleteEntry(entry.id, revert);
@@ -72,6 +72,7 @@ export function HistoryList({ entries, showHolding }: { entries: LedgerEntry[]; 
                 <Field label="备注">
                   <Area value={note} onChange={(event) => setNote(event.target.value)} />
                 </Field>
+                <p className="text-xs leading-5 text-muted">只能改日期和备注。要改数量或成交单价，请删除并回滚后重新记一笔，成本才会跟着重算。</p>
                 {message ? <p className="text-sm text-clay">{message}</p> : null}
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="outline" onClick={() => setEditing(null)}>取消</Button>

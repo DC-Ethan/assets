@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { parseDec } from "../domain/decimal.ts";
 import { money, qtyText, signedPct } from "../domain/money.ts";
 import { assetReturn, nativeFigures, sectionLabel } from "../domain/returns.ts";
 import type { Hold } from "../domain/types.ts";
@@ -7,10 +8,21 @@ import { TransferSheet } from "./holdings.tsx";
 import { Button } from "./bits.tsx";
 import { shown, tone } from "./show.tsx";
 
+function finiteMoney(raw: string, cur: Hold["cur"]): string | null {
+  const value = Number(raw);
+  if (!raw.trim() || !Number.isFinite(value)) return null;
+  return money(value, cur);
+}
+
 function costText(hold: Hold): string {
-  if (hold.costPx?.trim()) return money(Number(hold.costPx), hold.cur);
-  if (hold.costBasis?.trim()) return money(Number(hold.costBasis), hold.cur);
-  if ((hold.section === "dual" || hold.section === "stable") && hold.qty.trim()) return money(Number(hold.qty), hold.cur);
+  const qty = parseDec(hold.qty);
+  if (qty === 0n) return finiteMoney(hold.costPx ?? "", hold.cur) ?? "—";
+  const unit = finiteMoney(hold.costPx ?? "", hold.cur);
+  if (unit && (hold.section === "us" || hold.section === "btc" || hold.section === "other" || hold.section === "insurance" || !hold.section)) return unit;
+  const total = finiteMoney(hold.costBasis ?? "", hold.cur);
+  if (total) return total;
+  if (unit) return unit;
+  if ((hold.section === "dual" || hold.section === "stable") && hold.qty.trim()) return finiteMoney(hold.qty, hold.cur) ?? "—";
   return "—";
 }
 
@@ -74,7 +86,7 @@ function AssetTable({ holds, price }: { holds: Hold[]; price: boolean }) {
                   <span className="font-medium">{hold.ticker || hold.name || "未命名"}</span>
                   <span className="tabular text-sm">{shown(native.market == null ? "—" : money(native.market, hold.cur), maskMoney)}</span>
                 </div>
-                <p className="mt-1 text-xs text-muted">{qtyLabel} {shown(qtyText(hold.qty), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</p>
+                <p className="mt-1 text-xs text-muted">{qtyLabel} {shown(qtyText(hold.qty), maskMoney)} · 成本 {shown(costText(hold), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</p>
                 <p className={`mt-2 text-sm tabular ${tone(native.pnl)}`}>收益 {shown(native.pnl == null ? "—" : money(native.pnl, hold.cur), maskMoney)} · {shown(signedPct(native.rate), maskMoney)}</p>
               </button>
             </li>
@@ -125,7 +137,7 @@ function DualList({ holds }: { holds: Hold[] }) {
               <tr key={hold.id} className="cursor-pointer border-t border-line hover:bg-paper" onClick={() => openAsset(hold.id)}>
                 <th className="px-3 py-3 text-left font-medium" scope="row">
                   <span className="block truncate">{hold.name || "未命名"}</span>
-                  <span className="block truncate text-xs font-normal text-muted">{hold.dual?.underlying || "未填标的"}</span>
+                  <span className="block truncate text-xs font-normal text-muted">{hold.dual?.underlying || "未填标的"}{hold.costPx?.trim() || hold.costBasis?.trim() ? ` · 成本 ${shown(costText(hold), maskMoney)}` : ""}</span>
                 </th>
                 <td className="px-2 py-3 text-right tabular">{shown(hold.qty.trim() ? money(Number(hold.qty), hold.cur) : "—", maskMoney)}</td>
                 <td className="truncate px-2 py-3">{hold.dual?.platform || "—"}</td>
@@ -146,7 +158,7 @@ function DualList({ holds }: { holds: Hold[] }) {
                 <span className="font-medium">{hold.name || hold.dual?.underlying || "未命名"}</span>
                 <span className="tabular text-sm">{shown(hold.qty.trim() ? money(Number(hold.qty), hold.cur) : "—", maskMoney)}</span>
               </div>
-              <p className="mt-1 text-xs text-muted">标的 {hold.dual?.underlying || "—"} · 平台 {hold.dual?.platform || "—"}</p>
+              <p className="mt-1 text-xs text-muted">标的 {hold.dual?.underlying || "—"} · 平台 {hold.dual?.platform || "—"}{hold.costPx?.trim() || hold.costBasis?.trim() ? ` · 成本 ${shown(costText(hold), maskMoney)}` : ""}</p>
               <p className="mt-1 text-sm tabular">行权价 {hold.dual?.strike || "—"} · {hold.dual?.expiry || "未填日期"}</p>
               <p className="mt-1 text-sm tabular">年化 {hold.dual?.apr ? `${hold.dual.apr}%` : "—"} · 实际收益率 {hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</p>
             </button>

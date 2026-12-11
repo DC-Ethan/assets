@@ -86,6 +86,8 @@ test("adjusting a holding appends a log row and keeps the valuation price", () =
   assert.equal(result.error, undefined);
   assert.equal(result.plan.holds[0].qty, "3000");
   assert.equal(result.plan.holds[0].px, "1");
+  assert.equal(result.plan.holds[0].costPx, undefined);
+  assert.equal(result.plan.holds[0].costBasis, undefined);
   const entry = result.plan.log[0];
   assert.deepEqual(Object.keys(entry), [...LEDGER_FIELDS]);
   assert.equal(entry.direction, "out");

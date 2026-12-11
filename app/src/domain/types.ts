@@ -121,12 +121,17 @@ export interface Hold {
   quoteVia?: string;
   /** Set by migration or the editor. Missing means "classify on read". */
   section?: Section;
-  /** Per-unit cost in `cur`. Used by US stocks. Empty when unused. */
+  /**
+   * Per-unit cost in `cur`. Empty when unknown.
+   * Share-like books (US stocks, bitcoin, gold, other) keep this as the displayed cost price.
+   * Quantity changes recompute it; imports do not.
+   */
   costPx?: string;
   /**
    * Total cost basis in `cur`.
    * Empty means: use qty × costPx when costPx is set; otherwise unknown.
    * Cash migrated from v2 gets the face amount written here so return starts at 0.
+   * When this is filled it wins over costPx, so quantity changes update it too.
    */
   costBasis?: string;
   /** Broker name for a US stock. */

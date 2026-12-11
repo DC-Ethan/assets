@@ -1,3 +1,4 @@
+import { quoteCost, type CostQuote } from "./cost.ts";
 import { addDec, formatDec, mulDec, parseDec } from "./decimal.ts";
 import { localDate, localStamp } from "./money.ts";
 import type { Hold, LedgerEntry, Plan } from "./types.ts";
@@ -89,8 +90,18 @@ function findHold(plan: Plan, id: string): Hold | undefined {
   return plan.holds.find((hold) => hold.id === id);
 }
 
-function withHoldQty(plan: Plan, id: string, qty: string): Plan {
-  return { ...plan, holds: plan.holds.map((hold) => (hold.id === id ? { ...hold, qty } : hold)) };
+function paintHold(hold: Hold, qty: string, quote: CostQuote): Hold {
+  const next: Hold = { ...hold, qty };
+  if (hold.costPx != null || quote.costPx !== "") next.costPx = quote.costPx;
+  if (hold.costBasis != null || quote.costBasis !== "") next.costBasis = quote.costBasis;
+  return next;
+}
+
+function withHoldQty(plan: Plan, id: string, qty: string, quote?: CostQuote): Plan {
+  return {
+    ...plan,
+    holds: plan.holds.map((hold) => (hold.id === id ? (quote ? paintHold(hold, qty, quote) : { ...hold, qty }) : hold)),
+  };
 }
 
 function counterFor(qty: string, price: string): string {
@@ -127,16 +138,18 @@ export function adjustHolding(plan: Plan, holdingId: string, input: AdjustInput,
     balance,
     origin: "adjust",
   });
-  return { plan: { ...withHoldQty(plan, holdingId, balance), log: [...plan.log, entry] } };
+  const quote = quoteCost(hold, { kind: "trade", direction: input.direction, delta: input.qty, price });
+  return { plan: { ...withHoldQty(plan, holdingId, balance, quote), log: [...plan.log, entry] } };
 }
 
 /** A direct quantity edit. The note is left empty. No row when the number did not change. */
 export function logQtyEdit(plan: Plan, holdingId: string, from: string, to: string, entryId: string, at = localStamp()): LedgerResult {
-  const before = parseDec(from);
-  const after = parseDec(to);
+  const before = parseDec(from) ?? (from.trim() === "" ? 0n : null);
+  const after = parseDec(to) ?? (to.trim() === "" ? 0n : null);
   if (before == null || after == null || before === after) return { plan };
   const delta = after - before;
   const direction = delta > 0n ? "in" : "out";
+  const qtyText = formatDec(after);
   const entry: LedgerEntry = orderEntry({
     id: entryId,
     holdingId,
@@ -146,10 +159,14 @@ export function logQtyEdit(plan: Plan, holdingId: string, from: string, to: stri
     price: "",
     counter: "",
     note: "",
-    balance: to,
+    balance: qtyText,
     origin: "edit",
   });
-  return { plan: { ...plan, log: [...plan.log, entry] } };
+  const hold = findHold(plan, holdingId);
+  if (!hold) return { plan: { ...plan, log: [...plan.log, entry] } };
+  const quote = quoteCost({ ...hold, qty: formatDec(before) }, { kind: "scale", toQty: qtyText });
+  const holds = plan.holds.map((item) => (item.id === holdingId ? paintHold(item, qtyText, quote) : item));
+  return { plan: { ...plan, holds, log: [...plan.log, entry] } };
 }
 
 export interface TransferInput {
@@ -200,9 +217,11 @@ export function transferHoldings(plan: Plan, input: TransferInput, ids: { outId:
     origin: "transfer",
     pairId: ids.pairId,
   });
+  const outQuote = quoteCost(from, { kind: "scale", toQty: outBalance });
+  const inQuote = quoteCost(to, { kind: "scale", toQty: inBalance });
   const holds = plan.holds.map((hold) => {
-    if (hold.id === from.id) return { ...hold, qty: outBalance };
-    if (hold.id === to.id) return { ...hold, qty: inBalance };
+    if (hold.id === from.id) return paintHold(hold, outBalance, outQuote);
+    if (hold.id === to.id) return paintHold(hold, inBalance, inQuote);
     return hold;
   });
   return { plan: { ...plan, holds, log: [...plan.log, outEntry, inEntry] } };
@@ -223,6 +242,17 @@ export function editLedgerEntry(plan: Plan, entryId: string, patch: { note?: str
   return { plan: { ...plan, log } };
 }
 
+function isLatestEntry(plan: Plan, entry: LedgerEntry): boolean {
+  const index = plan.log.findIndex((row) => row.id === entry.id);
+  for (let i = 0; i < plan.log.length; i += 1) {
+    const row = plan.log[i];
+    if (!row || row.holdingId !== entry.holdingId || row.id === entry.id) continue;
+    if (row.at > entry.at) return false;
+    if (row.at === entry.at && i > index) return false;
+  }
+  return true;
+}
+
 export function deleteLedgerEntry(plan: Plan, entryId: string, revert: boolean): LedgerResult {
   const entry = plan.log.find((row) => row.id === entryId);
   if (!entry) return { plan, error: "找不到这条记录" };
@@ -233,7 +263,8 @@ export function deleteLedgerEntry(plan: Plan, entryId: string, revert: boolean):
   const reverse = entry.direction === "in" ? "out" : "in";
   const balance = nextBalance(hold.qty, reverse, entry.qty);
   if (balance == null) return { plan, error: "这条记录的数量无法回滚" };
-  return { plan: { ...withHoldQty({ ...plan, log }, hold.id, balance) } };
+  const quote = quoteCost(hold, { kind: "revert", entry, latest: isLatestEntry(plan, entry) });
+  return { plan: { ...withHoldQty({ ...plan, log }, hold.id, balance, quote) } };
 }
 
 export function entriesForHolding(plan: Plan, holdingId: string): LedgerEntry[] {
