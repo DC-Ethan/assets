@@ -7,6 +7,9 @@ export const STORAGE_META_KEY = "asset-plan.meta.v1";
 /** One local copy of the pre-v3 envelope. Written once, before the first migration. */
 export const STORAGE_BACKUP_KEY = "asset-plan.backup.pre-v3";
 export const IDB_BACKUP_KEY = "backup-pre-v3";
+/** Local book from immediately before the latest sync overwrite. Never uploaded. */
+export const STORAGE_SYNC_BACKUP_KEY = "asset-plan.backup.pre-sync";
+export const IDB_SYNC_BACKUP_KEY = "backup-pre-sync";
 export const IDB_NAME = "asset-plan";
 export const IDB_STORE = "kv";
 export const IDB_VERSION = 1;
@@ -252,6 +255,20 @@ export interface Meta {
   bgSync?: string;
   /** When true, totals and return figures render as ****. Stored only on this device. */
   maskMoney?: boolean;
+  /** GitHub login that owns the private sync repo. Not a secret. */
+  syncOwner?: string;
+  /** Private repo name. Not a secret. Defaults to assets-sync in the sync client. */
+  syncRepo?: string;
+  /** Fine-grained token. This browser only. Never render it and never upload it. */
+  syncToken?: string;
+  /** Sync password. This browser only. Never render it and never upload it. */
+  syncPassword?: string;
+  /** Blob sha of the private-repo file last aligned with this device. */
+  syncBaseSha?: string;
+  /** Content hash of the book at that alignment. */
+  syncBaseHash?: string;
+  syncBaseOwner?: string;
+  syncBaseRepo?: string;
 }
 
 export interface ImportResult {

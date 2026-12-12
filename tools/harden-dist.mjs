@@ -9,7 +9,7 @@ const csp = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
-  "connect-src 'self' https://quote.cnbc.com https://qt.gtimg.cn https://api.coingecko.com https://api.coinbase.com https://open.er-api.com https://api.frankfurter.app https://api.gold-api.com https://www.sge.com.cn",
+  "connect-src 'self' https://quote.cnbc.com https://qt.gtimg.cn https://api.coingecko.com https://api.coinbase.com https://open.er-api.com https://api.frankfurter.app https://api.gold-api.com https://www.sge.com.cn https://api.github.com",
   "object-src 'none'",
   "worker-src 'self'",
   "manifest-src 'self'",

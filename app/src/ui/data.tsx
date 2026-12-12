@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatWhen } from "../domain/money.ts";
 import { checkBackground } from "../pwa.ts";
 import { usePlan } from "../plan-context.tsx";
+import { DEFAULT_SYNC_REPO } from "../sync/github.ts";
 import { Button, Field, TextInput } from "./bits.tsx";
 
 export function DataPage() {
@@ -90,6 +91,7 @@ export function DataPage() {
           <Button variant="danger" onClick={() => void clearAll()}>清空持仓和类别</Button>
         </div>
       </section>
+      <SyncSection />
       <section>
         <h2 className="text-sm font-medium text-pine">添加到主屏幕</h2>
         {installed ? (
@@ -132,8 +134,98 @@ export function DataPage() {
       </section>
       <section>
         <h2 className="text-sm font-medium text-pine">隐私</h2>
-        <p className="mt-1 text-sm leading-6 text-muted">持仓、数量、备注、变更记录和汇率都只在这台设备的本地存储里。没有账号，没有统计。联网时只访问行情和汇率接口；失败就保留上次价格，不会编一个新数字。</p>
+        <p className="mt-1 text-sm leading-6 text-muted">持仓、数量、备注、变更记录和汇率写在这台设备的本地存储里。没有账号，没有统计。打开设备同步后，上传到私有仓库的只有密文。行情失败时保留上次价格，不会编一个新数字。</p>
       </section>
     </div>
+  );
+}
+
+function SyncSection() {
+  const { syncOwner, syncRepo, syncTokenSaved, syncPasswordSaved, syncNote, syncing, syncNow, saveSyncSettings, clearSyncSecrets } = usePlan();
+  const [owner, setOwner] = useState(syncOwner);
+  const [repo, setRepo] = useState(syncRepo || DEFAULT_SYNC_REPO);
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [passwordDraft, setPasswordDraft] = useState("");
+  const [settingsNote, setSettingsNote] = useState("");
+
+  useEffect(() => {
+    setOwner(syncOwner);
+    setRepo(syncRepo || DEFAULT_SYNC_REPO);
+  }, [syncOwner, syncRepo]);
+
+  return (
+    <section>
+      <h2 className="text-sm font-medium text-pine">设备同步</h2>
+      <p className="mt-1 text-sm leading-6 text-muted">
+        几台设备可以共用同一份账本。数据只写入你指定的一个私有 GitHub 仓库，公开仓库不会收到账本。上传前用同步密码在本机加密（PBKDF2-SHA-256，60 万次，再加 AES-GCM）。每次加密都用新的随机盐和 IV。仓库和提交历史里只有密文。同步密码和访问令牌只留在这台浏览器里，不会上传。
+      </p>
+      <p className="mt-2 text-sm leading-6 text-muted">
+        请先在 GitHub 建好这个私有仓库。应用不会替你创建。令牌请用 fine-grained personal access token，资源只选这一个私有仓库，权限只给 Contents 的 Read and write。不要授予其他仓库或其他权限。
+      </p>
+      <div className="mt-3 grid gap-3">
+        <Field label="GitHub 账号" hint="私有仓库所在的用户名或组织。">
+          <TextInput autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="你的 GitHub 用户名" value={owner} onChange={(event) => setOwner(event.target.value)} />
+        </Field>
+        <Field label="私有仓库名" hint="默认 assets-sync。不要填公开的网站仓库。">
+          <TextInput autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder={DEFAULT_SYNC_REPO} value={repo} onChange={(event) => setRepo(event.target.value)} />
+        </Field>
+        <Field label="访问令牌" hint={syncTokenSaved ? "已保存在这台浏览器，界面不再显示。留空则不修改。要换一把新的，粘贴后保存。" : "粘贴后点保存。保存后这里会清空，不会再把令牌显示出来。"}>
+          <TextInput
+            type="password"
+            name="asset-plan-sync-token"
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={syncTokenSaved ? "已保存，留空则不修改" : "只填这一次"}
+            value={tokenDraft}
+            onChange={(event) => setTokenDraft(event.target.value)}
+          />
+        </Field>
+        <Field label="同步密码" hint="两台设备填同一个密码。密码不会上传。已经用来加密仓库之后，不要改成另一个密码，否则旧密文解不开。">
+          <TextInput
+            type="password"
+            name="asset-plan-sync-password"
+            autoComplete="new-password"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={syncPasswordSaved ? "已保存，留空则不修改" : "自己设一个密码"}
+            value={passwordDraft}
+            onChange={(event) => setPasswordDraft(event.target.value)}
+          />
+        </Field>
+      </div>
+      <p className="mt-3 text-sm leading-6 text-muted">
+        {syncTokenSaved ? "令牌：已保存在这台浏览器，不会显示。" : "令牌：还没有保存在这台设备。"}
+        {syncPasswordSaved ? " 同步密码：已保存在这台浏览器，不会显示。" : " 同步密码：还没有保存在这台设备。"}
+      </p>
+      <div className="mt-3 grid gap-2">
+        <Button
+          disabled={syncing}
+          onClick={() => {
+            const error = saveSyncSettings({ owner, repo, token: tokenDraft, password: passwordDraft });
+            if (error) {
+              setSettingsNote(error);
+              return;
+            }
+            setTokenDraft("");
+            setPasswordDraft("");
+            setSettingsNote("");
+            void syncNow();
+          }}
+        >
+          保存并比对
+        </Button>
+        <Button variant="outline" disabled={syncing} onClick={() => void syncNow()}>{syncing ? "正在比对…" : "现在比对"}</Button>
+        {syncTokenSaved || syncPasswordSaved ? <Button variant="outline" onClick={clearSyncSecrets}>清除本机令牌和密码</Button> : null}
+      </div>
+      <p className="mt-3 text-sm leading-6 text-muted">
+        保存后，打开页面或从后台回到前台时会自动比对。第一次连接不会按修改时间自动覆盖：要在持有基准账本的那台设备上点「以本机这份为准上传」。另一台设备如果已经有人上传过，请改用仓库里的那份，不要用较新的修改时间盖掉基准。覆盖本机或仓库之前，都会先在这台设备留一份备份。
+      </p>
+      <p className="mt-2 text-sm leading-6 text-muted">对齐之后：只有一边改过，就用改过的那份；两边都改过，会先问你留哪边。</p>
+      {settingsNote ? <p className="mt-2 text-sm leading-6 text-clay">{settingsNote}</p> : null}
+      {syncNote ? <p className="mt-2 text-sm leading-6 text-muted" aria-live="polite">{syncNote}</p> : null}
+    </section>
   );
 }

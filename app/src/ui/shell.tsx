@@ -82,8 +82,9 @@ function RateRow() {
 }
 
 function Shell() {
-  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, refreshFailures, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset } = usePlan();
+  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, refreshFailures, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset, syncConfigured } = usePlan();
   const stale = bookNeedsRefresh(doc.plan);
+  const place = syncConfigured ? "密文可同步到私有仓库" : "只存在这台设备";
   const [update, setUpdate] = useState<(() => Promise<void>) | null>(null);
   const [later, setLater] = useState(false);
   const [more, setMore] = useState(false);
@@ -99,7 +100,7 @@ function Shell() {
     <div className="min-h-dvh bg-paper lg:grid lg:grid-cols-[220px_minmax(0,1fr)]">
       <aside className="hidden border-r border-line bg-white lg:flex lg:min-h-dvh lg:flex-col lg:px-3 lg:py-5">
         <div className="px-3">
-          <p className="text-xs text-muted">只存在这台设备</p>
+          <p className="text-xs text-muted">{place}</p>
           <p className="text-lg font-semibold">资产规划</p>
         </div>
         <nav className="mt-6 grid gap-1" aria-label="主要">
@@ -116,7 +117,7 @@ function Shell() {
         <header className="sticky top-0 z-20 border-b border-line/80 bg-paper/95 px-4 py-3 backdrop-blur lg:px-8 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <div className="flex items-center justify-between gap-3">
             <div className="lg:hidden">
-              <p className="text-xs text-muted">只存在这台设备</p>
+              <p className="text-xs text-muted">{place}</p>
               <h1 className="text-lg font-semibold">资产规划</h1>
             </div>
             <h1 className="hidden text-lg font-semibold lg:block">{NAV.find((item) => item.id === view)?.label}</h1>
@@ -165,7 +166,7 @@ function Shell() {
           ) : null}
           {reminder ? (
             <div className="card mb-3 px-4 py-3">
-              <p className="text-sm leading-6">数据只在这台设备上。建议现在导出一份备份。</p>
+              <p className="text-sm leading-6">{syncConfigured ? "私有仓库里只有密文。建议仍定期导出一份 JSON。" : "数据只在这台设备上。建议现在导出一份备份。"}</p>
               <div className="mt-2 flex gap-2">
                 <Button size="sm" onClick={() => void exportJson()}>导出 JSON</Button>
                 <Button size="sm" variant="ghost" onClick={snooze}>三天后再说</Button>
@@ -223,9 +224,9 @@ function AskDialog({ ask, onChoose }: { ask: AskOptions; onChoose: (choice: "con
         <h2 id="ask-title" className="text-lg font-medium">{ask.title}</h2>
         <p className="mt-2 text-sm leading-6 whitespace-pre-line text-muted">{ask.body}</p>
         <div className={`mt-5 grid gap-2 ${ask.altLabel ? "grid-cols-1" : "grid-cols-2"}`}>
-          <Button variant="outline" onClick={() => onChoose("cancel")}>取消</Button>
-          <Button variant={ask.danger ? "danger" : "default"} className={ask.danger ? "bg-clay text-white" : ""} onClick={() => onChoose("confirm")}>{ask.confirmLabel}</Button>
-          {ask.altLabel ? <Button variant="outline" onClick={() => onChoose("alt")}>{ask.altLabel}</Button> : null}
+          <Button variant="outline" className="w-full whitespace-normal" onClick={() => onChoose("cancel")}>取消</Button>
+          <Button variant={ask.danger ? "danger" : "default"} className={`w-full whitespace-normal ${ask.danger ? "bg-clay text-white" : ""}`} onClick={() => onChoose("confirm")}>{ask.confirmLabel}</Button>
+          {ask.altLabel ? <Button variant="outline" className="w-full whitespace-normal" onClick={() => onChoose("alt")}>{ask.altLabel}</Button> : null}
         </div>
       </div>
     </div>

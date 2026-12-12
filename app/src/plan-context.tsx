@@ -4,7 +4,7 @@ import { insuranceTotals, type InsuranceTotals } from "./domain/insurance.ts";
 import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.ts";
 import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transferHoldings, type AdjustInput, type TransferInput } from "./domain/ledger.ts";
 import { localDate } from "./domain/money.ts";
-import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
+import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { portfolioReturns, setYearStartTotal, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
@@ -12,7 +12,9 @@ import { BackupError } from "./domain/io.ts";
 import type { Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
 import { mergePriceResult, refreshPrices, withRefreshLock } from "./prices.ts";
 import { idbGet, idbSet } from "./idb.ts";
-import { loadMeta, loadMigrated, saveEnvelope, saveMeta } from "./storage.ts";
+import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, saveSyncBackup } from "./storage.ts";
+import { syncBooks, syncPromptCopy } from "./sync/engine.ts";
+import { DEFAULT_SYNC_REPO, assertRepoTarget, fetchEncryptedBook, putEncryptedBook } from "./sync/github.ts";
 
 export type ViewId = "overview" | "us" | "crypto" | "cash" | "insurance" | "other" | "rebalance" | "data";
 export type HoldingTab = "holds" | "cats";
@@ -83,6 +85,26 @@ interface PlanApi {
   snooze: () => void;
   setCacheUrl: (url: string) => void;
   setBgSync: (state: string) => void;
+  syncConfigured: boolean;
+  syncNote: string;
+  syncing: boolean;
+  syncOwner: string;
+  syncRepo: string;
+  syncTokenSaved: boolean;
+  syncPasswordSaved: boolean;
+  syncNow: () => Promise<void>;
+  saveSyncSettings: (input: { owner: string; repo: string; token: string; password: string }) => string | null;
+  clearSyncSecrets: () => void;
+}
+
+let syncChain: Promise<void> = Promise.resolve();
+
+function visibleMeta(meta: Meta): Meta {
+  if (!meta.syncToken && !meta.syncPassword) return meta;
+  const next = { ...meta };
+  delete next.syncToken;
+  delete next.syncPassword;
+  return next;
 }
 
 const PlanContext = createContext<PlanApi | null>(null);
@@ -115,10 +137,15 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
   const [importNote, setImportNote] = useState("");
   const [bgSync, setBgSyncState] = useState("unknown");
   const [catError, setCatError] = useState<{ id: string; message: string } | null>(null);
+  const [syncNote, setSyncNote] = useState("");
+  const [syncing, setSyncing] = useState(false);
   const docRef = useRef(doc);
   const metaRef = useRef(meta);
+  const savedAtRef = useRef(0);
+  const askRef = useRef(ask);
   docRef.current = doc;
   metaRef.current = meta;
+  askRef.current = ask;
 
   const replaceDoc = useCallback((next: Doc) => {
     docRef.current = next;
@@ -168,10 +195,11 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
 
   useEffect(() => {
     let cancel = false;
-    Promise.all([loadMigrated(), loadMeta()])
-      .then(([loaded, storedMeta]) => {
+    Promise.all([loadMigrated(), loadMeta(), loadEnvelope()])
+      .then(([loaded, storedMeta, envelope]) => {
         if (cancel) return;
         if (loaded) replaceDoc(loaded);
+        if (envelope) savedAtRef.current = envelope.savedAt;
         setMeta(storedMeta);
         metaRef.current = storedMeta;
         setSaveLabel("已保存在这台设备");
@@ -233,7 +261,10 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
     const snapshot = doc;
     const timer = window.setTimeout(() => {
       saveEnvelope(snapshot)
-        .then(() => setSaveLabel("已保存在这台设备"))
+        .then((savedAt) => {
+          savedAtRef.current = savedAt;
+          setSaveLabel("已保存在这台设备");
+        })
         .catch(() => setSaveLabel("没能写入本机存储"));
     }, 300);
     return () => window.clearTimeout(timer);
@@ -244,6 +275,134 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
     setMeta(next);
     void saveMeta(next);
   }, []);
+
+  const runSync = useCallback((manual: boolean, stillCurrent?: () => boolean) => {
+    const task = async () => {
+      if (stillCurrent && !stillCurrent()) return;
+      const current = metaRef.current;
+      const owner = current.syncOwner?.trim() ?? "";
+      const repo = current.syncRepo?.trim() || DEFAULT_SYNC_REPO;
+      const token = current.syncToken ?? "";
+      const password = current.syncPassword ?? "";
+      if (!owner || !token || !password) {
+        if (manual) setSyncNote("请先填写 GitHub 账号、私有仓库、访问令牌和同步密码。");
+        return;
+      }
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setSyncNote("离线，没有比对私有仓库。");
+        return;
+      }
+      setSyncing(true);
+      setSyncNote("正在比对私有仓库…");
+      try {
+        const base = current.syncBaseSha && current.syncBaseHash && current.syncBaseOwner === owner && current.syncBaseRepo === repo
+          ? { sha: current.syncBaseSha, hash: current.syncBaseHash }
+          : null;
+        const result = await syncBooks({
+          getLocal: () => ({ doc: docRef.current, savedAt: savedAtRef.current }),
+          password,
+          base,
+          readRemote: () => fetchEncryptedBook({ owner, repo, token }),
+          writeRemote: (text, sha) => putEncryptedBook({ owner, repo, token, text, sha }),
+          backup: (envelope) => saveSyncBackup(envelope),
+          ask: async (prompt) => {
+            const copy = syncPromptCopy(prompt);
+            const choice = await askRef.current({ title: copy.title, body: copy.body, confirmLabel: copy.confirmLabel, altLabel: copy.altLabel });
+            if (choice === "confirm") return "upload";
+            if (choice === "alt") return "download";
+            return "cancel";
+          },
+          stillCurrent,
+        });
+        if (stillCurrent && !stillCurrent()) return;
+        if (result.type === "stale") return;
+        if (result.type === "downloaded") replaceDoc(needsMigration(result.doc) ? migrateDoc(result.doc) : result.doc);
+        if (result.type === "uploaded" || result.type === "downloaded" || result.type === "linked") {
+          const latest = metaRef.current;
+          if ((latest.syncOwner?.trim() ?? "") === owner && (latest.syncRepo?.trim() || DEFAULT_SYNC_REPO) === repo) {
+            updateMeta({
+              ...latest,
+              syncBaseSha: result.sha,
+              syncBaseHash: result.hash,
+              syncBaseOwner: owner,
+              syncBaseRepo: repo,
+            });
+          }
+        }
+        setSyncNote(result.message);
+      } catch (error) {
+        setSyncNote(error instanceof Error ? error.message : "同步没有完成，本机数据没有改。");
+      } finally {
+        setSyncing(false);
+      }
+    };
+    const job = syncChain.then(task, task);
+    syncChain = job.then(
+      () => undefined,
+      () => undefined,
+    );
+    return job;
+  }, [replaceDoc, updateMeta]);
+
+  const saveSyncSettings = useCallback((input: { owner: string; repo: string; token: string; password: string }) => {
+    const owner = input.owner.trim();
+    const repo = input.repo.trim() || DEFAULT_SYNC_REPO;
+    const prev = metaRef.current;
+    const token = input.token.trim() || prev.syncToken || "";
+    const password = input.password || prev.syncPassword || "";
+    if (!owner) return "请填写 GitHub 账号。私有仓库要写在这个账号下面。";
+    try {
+      assertRepoTarget(owner, repo);
+    } catch (error) {
+      return error instanceof Error ? error.message : "仓库名无法识别。";
+    }
+    if (!token) return "请填写访问令牌。它只会留在这台浏览器里。";
+    if (!password) return "请填写同步密码。它只会留在这台浏览器里。";
+    const keepBase = prev.syncBaseOwner === owner && prev.syncBaseRepo === repo;
+    updateMeta({
+      ...prev,
+      syncOwner: owner,
+      syncRepo: repo,
+      syncToken: token,
+      syncPassword: password,
+      syncBaseSha: keepBase ? prev.syncBaseSha : undefined,
+      syncBaseHash: keepBase ? prev.syncBaseHash : undefined,
+      syncBaseOwner: keepBase ? prev.syncBaseOwner : undefined,
+      syncBaseRepo: keepBase ? prev.syncBaseRepo : undefined,
+    });
+    setSyncNote("同步设置已保存在这台浏览器。");
+    return null;
+  }, [updateMeta]);
+
+  const clearSyncSecrets = useCallback(() => {
+    const next: Meta = { ...metaRef.current };
+    delete next.syncToken;
+    delete next.syncPassword;
+    updateMeta(next);
+    setSyncNote("已从这台浏览器清除令牌和同步密码。私有仓库里的密文还在。");
+  }, [updateMeta]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    void runSync(false, () => current);
+    return () => {
+      current = false;
+    };
+  }, [ready, runSync]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void runSync(false, () => current);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      current = false;
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [ready, runSync]);
 
   const markExported = useCallback(() => {
     updateMeta({ ...metaRef.current, lastExportAt: new Date().toISOString(), snoozeUntil: undefined });
@@ -275,7 +434,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       refreshFailures,
       refreshing,
       importNote,
-      meta,
+      meta: visibleMeta(meta),
       bgSync,
       catError,
       reminder,
@@ -428,8 +587,18 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         setBgSyncState(state);
         updateMeta({ ...metaRef.current, bgSync: state });
       },
+      syncConfigured: !!(meta.syncOwner && meta.syncToken && meta.syncPassword),
+      syncNote,
+      syncing,
+      syncOwner: meta.syncOwner ?? "",
+      syncRepo: meta.syncRepo || DEFAULT_SYNC_REPO,
+      syncTokenSaved: !!meta.syncToken,
+      syncPasswordSaved: !!meta.syncPassword,
+      syncNow: () => runSync(true),
+      saveSyncSettings,
+      clearSyncSecrets,
     }),
-    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, holdingTab, selectedId, online, refreshMsg, refreshFailures, refreshing, importNote, meta, bgSync, catError, reminder, editPlan, replaceDoc, refresh, ask, markExported, updateMeta],
+    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, holdingTab, selectedId, online, refreshMsg, refreshFailures, refreshing, importNote, meta, bgSync, catError, reminder, editPlan, replaceDoc, refresh, ask, markExported, updateMeta, syncNote, syncing, runSync, saveSyncSettings, clearSyncSecrets],
   );
 
   return <PlanContext.Provider value={api}>{children}</PlanContext.Provider>;
