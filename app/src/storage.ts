@@ -1,6 +1,6 @@
 import { isEnvelope } from "./domain/io.ts";
 import { migrateDoc, needsMigration } from "./domain/plan.ts";
-import { IDB_BACKUP_KEY, STORAGE_BACKUP_KEY, STORAGE_DOC_KEY, STORAGE_META_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
+import { IDB_BACKUP_KEY, IDB_SYNC_BACKUP_KEY, STORAGE_BACKUP_KEY, STORAGE_DOC_KEY, STORAGE_META_KEY, STORAGE_SYNC_BACKUP_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
 import { idbGet, idbSet } from "./idb.ts";
 
 export async function loadEnvelope(): Promise<Envelope | null> {
@@ -27,8 +27,9 @@ export async function loadEnvelope(): Promise<Envelope | null> {
 
 let saveChain: Promise<void> = Promise.resolve();
 
-export function saveEnvelope(doc: Doc): Promise<void> {
-  const envelope: Envelope = { doc, savedAt: Date.now() };
+export function saveEnvelope(doc: Doc): Promise<number> {
+  const savedAt = Date.now();
+  const envelope: Envelope = { doc, savedAt };
   const run = saveChain.then(async () => {
     let dbOk = false;
     try {
@@ -47,7 +48,26 @@ export function saveEnvelope(doc: Doc): Promise<void> {
     () => undefined,
     () => undefined,
   );
-  return run;
+  return run.then(() => savedAt);
+}
+
+/** Point-in-time local copy taken before a sync overwrites this device or the private repo. */
+export async function saveSyncBackup(envelope: Envelope): Promise<void> {
+  let localOk = false;
+  try {
+    localStorage.setItem(STORAGE_SYNC_BACKUP_KEY, JSON.stringify(envelope));
+    localOk = true;
+  } catch {
+    localOk = false;
+  }
+  let dbOk = false;
+  try {
+    await idbSet(IDB_SYNC_BACKUP_KEY, envelope);
+    dbOk = true;
+  } catch {
+    dbOk = false;
+  }
+  if (!localOk && !dbOk) throw new Error("无法写入本机备份");
 }
 
 export async function loadMeta(): Promise<Meta> {
