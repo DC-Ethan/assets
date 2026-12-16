@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { setGroupIncluded, setSectionIncluded } from "./domain/count.ts";
+import { setCashIncluded, setGroupIncluded, setSectionIncluded } from "./domain/count.ts";
 import { applyDemo } from "./domain/demo.ts";
 import { insuranceTotals, type InsuranceTotals } from "./domain/insurance.ts";
 import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.ts";
@@ -54,6 +54,7 @@ interface PlanApi {
   readonly: boolean;
   setGroupCounted: (group: AssetGroup, counted: boolean) => void;
   setSectionCounted: (section: AssetSection, counted: boolean) => void;
+  setCashCounted: (cur: "USD" | "CNY", counted: boolean) => void;
   selectedId: string | null;
   openAsset: (id: string | null) => void;
   returns: ReturnReport;
@@ -462,6 +463,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       readonly,
       setGroupCounted: (group, counted) => editPlan((plan) => setGroupIncluded(plan, group, counted)),
       setSectionCounted: (section, counted) => editPlan((plan) => setSectionIncluded(plan, section, counted)),
+      setCashCounted: (cur, counted) => editPlan((plan) => setCashIncluded(plan, cur, counted)),
       selectedId,
       openAsset: setSelectedId,
       returns,

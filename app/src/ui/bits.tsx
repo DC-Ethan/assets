@@ -66,8 +66,22 @@ export function Segmented<T extends string>({ label, value, onChange, options }:
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`inline-flex h-8 w-14 shrink-0 items-center rounded-full border border-line transition-colors ${checked ? "bg-pine" : "bg-[#ddd4c6]"}`} onClick={() => onChange(!checked)}>
-      <span className={`pointer-events-none block size-6 rounded-full bg-card shadow-sm transition-transform ${checked ? "translate-x-7" : "translate-x-1"}`} />
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className="relative inline-flex h-8 w-14 shrink-0 rounded-full border border-line"
+      style={{ backgroundColor: checked ? "#16803c" : "#ddd4c6" }}
+      onClick={(event) => {
+        event.stopPropagation();
+        onChange(!checked);
+      }}
+    >
+      <span
+        className="pointer-events-none absolute top-0.5 size-6 rounded-full bg-white shadow-sm"
+        style={{ left: checked ? "1.625rem" : "0.25rem" }}
+      />
     </button>
   );
 }

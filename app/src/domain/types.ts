@@ -34,10 +34,12 @@ export type AssetSection = "btc" | "dual" | "stable";
  * Books left out of the portfolio total.
  * A stored `true` means 不计入总资产. Missing keys stay included, so old books do not change.
  * Turning a group off drops every section under it. A section flag only drops that section.
+ * `cash` drops one currency inside 现金. It does nothing while the cash group itself is off.
  */
 export interface TotalOmit {
   groups?: Partial<Record<AssetGroup, true>>;
   sections?: Partial<Record<AssetSection, true>>;
+  cash?: Partial<Record<"USD" | "CNY", true>>;
 }
 
 /**

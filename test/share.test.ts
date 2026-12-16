@@ -102,12 +102,24 @@ test("policies stay outside the total, and group switches do not change the retu
   assert.equal(portfolioReturns({ ...base, omit: { groups: { crypto: true } } }).pnl, returns);
 });
 
+test("a cash currency switch leaves the other currency in the total", () => {
+  const base = plan([
+    ...book().holds,
+    hold({ id: "cny", qty: "70", px: "1", cur: "CNY", section: "cash", name: "示例人民币" }),
+  ]);
+  assert.equal(summarize(base).total, 360);
+  assert.equal(summarize({ ...base, omit: { cash: { USD: true } } }).total, 350);
+  assert.equal(summarize({ ...base, omit: { cash: { CNY: true } } }).total, 350);
+  assert.equal(summarize({ ...base, omit: { groups: { cash: true } } }).total, 340);
+  assert.equal(summarize({ ...base, omit: { groups: { cash: true }, cash: { CNY: true } } }).total, 340);
+});
+
 test("omit flags survive export and the document sync copies", () => {
   const doc: Doc = {
     app: "asset-plan",
     version: 3,
     asOf: "2020-06-01",
-    plan: { ...book(), omit: { groups: { cash: true }, sections: { dual: true } } },
+    plan: { ...book(), omit: { groups: { cash: true }, sections: { dual: true }, cash: { CNY: true } } },
   };
   const parsed = parseBackupText(exportDoc(doc, new Date("2020-06-02T00:00:00Z")));
   assert.deepEqual(parsed.doc.plan.omit, doc.plan.omit);

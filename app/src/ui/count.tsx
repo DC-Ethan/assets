@@ -40,9 +40,19 @@ export function GroupCount({ group, label }: { group: AssetGroup; label: string 
   const hint = counted
     ? group === "crypto"
       ? "关掉后，比特币、双币和稳定币都不计入总资产。"
-      : "关掉后，这一栏的持仓都不计入总资产。单笔仍可单独关掉。"
+      : group === "cash"
+        ? "关掉后，美元和人民币都不计入总资产。"
+        : "关掉后，这一栏的持仓都不计入总资产。单笔仍可单独关掉。"
     : "这一栏已经不计入总资产。";
   return <CountToggle label={label} counted={counted} hint={hint} onChange={(next) => setGroupCounted(group, next)} />;
+}
+
+export function CashCurCount({ cur, label }: { cur: "USD" | "CNY"; label: string }) {
+  const { doc, setCashCounted } = usePlan();
+  const groupOff = doc.plan.omit?.groups?.cash === true;
+  const counted = doc.plan.omit?.cash?.[cur] !== true;
+  const hint = groupOff ? "现金已整体不计入，这一项也不会进入总资产。" : "只关掉这一项时，另一种货币仍计入。";
+  return <CountToggle label={label} counted={counted} hint={hint} onChange={(next) => setCashCounted(cur, next)} />;
 }
 
 export function SectionCount({ section, label }: { section: AssetSection; label: string }) {
