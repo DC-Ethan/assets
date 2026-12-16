@@ -24,6 +24,22 @@ export type Section = "us" | "btc" | "dual" | "stable" | "cash" | "insurance" | 
 
 export const SECTIONS: readonly Section[] = ["us", "btc", "dual", "stable", "cash", "insurance", "other"];
 
+/** Big books on the main navigation. 港险 is not here; policies stay outside the total. */
+export type AssetGroup = "us" | "crypto" | "cash" | "other";
+
+/** Small books under 加密. 美股、现金、其他 have no further split. */
+export type AssetSection = "btc" | "dual" | "stable";
+
+/**
+ * Books left out of the portfolio total.
+ * A stored `true` means 不计入总资产. Missing keys stay included, so old books do not change.
+ * Turning a group off drops every section under it. A section flag only drops that section.
+ */
+export interface TotalOmit {
+  groups?: Partial<Record<AssetGroup, true>>;
+  sections?: Partial<Record<AssetSection, true>>;
+}
+
 /**
  * One change to a single holding.
  * Canonical JSON keys, in this order: id, holdingId, at, direction, qty,
@@ -227,6 +243,8 @@ export interface Plan {
   /** Absent on v1/v2 documents until migration. */
   policies?: Policy[];
   snapshots?: YearSnapshot[];
+  /** Absent on older books. Missing means every group and section still counts. */
+  omit?: TotalOmit;
   rateSource?: string;
   rateAsOf?: string;
   rateError?: string;

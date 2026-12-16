@@ -1,3 +1,4 @@
+import { countsInTotal } from "./count.ts";
 import { cents, filled, fx, num, otherCur, rateOf } from "./money.ts";
 import { nativeMarket } from "./returns.ts";
 import type { Cat, Cur, Hold, Plan, Section } from "./types.ts";
@@ -131,6 +132,7 @@ export function summarize(plan: Plan): Summary {
   const voo = emptyBucket();
 
   for (const hold of plan.holds) {
+    if (!countsInTotal(hold, plan.omit)) continue;
     const row = holdingValue(hold, disp, rate);
     if (!row.counted) continue;
     includedCount += 1;

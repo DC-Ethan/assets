@@ -1,3 +1,4 @@
+import { countsInTotal, groupIncluded } from "../domain/count.ts";
 import { money, pct, signedPct } from "../domain/money.ts";
 import { formatWhen } from "../domain/money.ts";
 import { holdingValue } from "../domain/summary.ts";
@@ -34,6 +35,7 @@ function Allocation() {
   const rate = rateOf(doc.plan.rate);
   const buckets = new Map<Section, number>();
   for (const hold of doc.plan.holds) {
+    if (!countsInTotal(hold, doc.plan.omit)) continue;
     const row = holdingValue(hold, summary.disp, rate);
     if (!row.counted || row.disp == null || row.disp <= 0) continue;
     const section = hold.section ?? "other";
@@ -125,7 +127,7 @@ function YearStart({ open }: { open: boolean }) {
 }
 
 export function Overview() {
-  const { doc, summary, returns, maskMoney, restoreDemo, setAsOf, addPosition, patchHold, removeHold, setView } = usePlan();
+  const { doc, summary, returns, maskMoney, restoreDemo, setAsOf, addPosition, patchHold, removeHold, setView, readonly } = usePlan();
   const cards = overviewCards(doc.plan);
   const empty = doc.plan.holds.length === 0 && doc.plan.cats.length === 0 && (doc.plan.policies ?? []).length === 0;
   const legacy = doc.plan.holds.filter((hold) => hold.legacyPremium);
@@ -137,10 +139,12 @@ export function Overview() {
       <section className="card px-5 py-8 text-center">
         <h2 className="text-lg font-medium">还没有资产</h2>
         <p className="mt-2 text-sm leading-6 text-muted">数据只写在这台设备上。可以从空表开始，也可以先看一组虚构示例，再清掉。</p>
-        <div className="mx-auto mt-5 grid max-w-sm gap-2">
-          <Button size="block" onClick={() => addPosition("us")}>添加美股</Button>
-          <Button size="block" variant="outline" onClick={() => void restoreDemo()}>载入示例数据</Button>
-        </div>
+        {readonly ? null : (
+          <div className="mx-auto mt-5 grid max-w-sm gap-2">
+            <Button size="block" onClick={() => addPosition("us")}>添加美股</Button>
+            <Button size="block" variant="outline" onClick={() => void restoreDemo()}>载入示例数据</Button>
+          </div>
+        )}
       </section>
     );
   }
@@ -156,7 +160,7 @@ export function Overview() {
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
         <label className="flex items-center gap-2">
           账面
-          <input type="date" value={doc.asOf} aria-label="账面日期" className="h-8 rounded-lg border border-line bg-white px-2" onChange={(event) => setAsOf(event.target.value)} />
+          <input type="date" value={doc.asOf} aria-label="账面日期" readOnly={readonly} className="h-8 rounded-lg border border-line bg-white px-2" onChange={(event) => setAsOf(event.target.value)} />
         </label>
         <span>{doc.plan.lastFetchAt ? `价格 ${formatWhen(doc.plan.lastFetchAt)}` : "自动价格尚未成功更新"}</span>
         {doc.plan.rateSource ? <span>汇率 {doc.plan.rateSource}</span> : null}
@@ -202,6 +206,7 @@ export function Overview() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <button type="button" className="card px-4 py-4 text-left" onClick={() => setView("us")}>
           <h3 className="text-sm font-medium">美股概览</h3>
+          {groupIncluded(doc.plan.omit, "us") ? null : <p className="mt-1 text-xs text-clay">不计入总资产</p>}
           <p className="mt-2 text-xs text-muted">市值</p>
           <p className="text-xl font-semibold tabular">{shown(cards.us.market == null ? "—" : money(cards.us.market, summary.disp), maskMoney)}</p>
           <p className="mt-2 text-xs text-muted">收益</p>
@@ -211,6 +216,7 @@ export function Overview() {
         </button>
         <button type="button" className="card px-4 py-4 text-left" onClick={() => setView("crypto")}>
           <h3 className="text-sm font-medium">加密概览</h3>
+          {groupIncluded(doc.plan.omit, "crypto") ? null : <p className="mt-1 text-xs text-clay">不计入总资产</p>}
           <p className="mt-2 text-xs text-muted">市值</p>
           <p className="text-xl font-semibold tabular">{shown(cards.crypto.market == null ? "—" : money(cards.crypto.market, summary.disp), maskMoney)}</p>
           <p className="mt-2 text-xs text-muted">占比</p>
@@ -218,6 +224,7 @@ export function Overview() {
         </button>
         <button type="button" className="card px-4 py-4 text-left" onClick={() => setView("cash")}>
           <h3 className="text-sm font-medium">现金概览</h3>
+          {groupIncluded(doc.plan.omit, "cash") ? null : <p className="mt-1 text-xs text-clay">不计入总资产</p>}
           <p className="mt-2 text-xs text-muted">市值</p>
           <p className="text-xl font-semibold tabular">{shown(cards.cash.market == null ? "—" : money(cards.cash.market, summary.disp), maskMoney)}</p>
           <p className="mt-2 text-xs text-muted">占比</p>

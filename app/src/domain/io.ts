@@ -1,3 +1,4 @@
+import { readOmit } from "./count.ts";
 import { formatDec, parseDec } from "./decimal.ts";
 import { isLocalStamp, orderEntry } from "./ledger.ts";
 import { localDate, localStamp } from "./money.ts";
@@ -71,6 +72,7 @@ const PLAN_KEYS = new Set([
   "log",
   "policies",
   "snapshots",
+  "omit",
   "lastFetchAt",
   "lastAttemptAt",
 ]);
@@ -311,6 +313,8 @@ export function parseBackup(raw: unknown, now = new Date()): ImportResult {
   if (typeof source.rateError === "string") plan.rateError = source.rateError;
   if (typeof source.lastFetchAt === "string") plan.lastFetchAt = source.lastFetchAt;
   if (typeof source.lastAttemptAt === "string") plan.lastAttemptAt = source.lastAttemptAt;
+  const omit = readOmit(source.omit);
+  if (omit) plan.omit = omit;
   plan.extra = leftover(source, PLAN_KEYS);
   if (plan.holds.some((hold) => hold.priceMode === "manual")) warnings.push("未标明自动计价的持仓保持手动，刷新不会覆盖单价。");
   if (source.log == null) warnings.push("这份备份没有变更记录，导入后记录为空，不会补写期初。");

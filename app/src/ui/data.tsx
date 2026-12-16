@@ -6,7 +6,7 @@ import { DEFAULT_SYNC_REPO } from "../sync/github.ts";
 import { Button, Field, TextInput } from "./bits.tsx";
 
 export function DataPage() {
-  const { doc, meta, refresh, refreshing, refreshMsg, refreshFailures, exportJson, exportCsvFile, importText, mergeText, importNote, restoreDemo, clearAll, setCacheUrl, bgSync, setBgSync, online } = usePlan();
+  const { doc, meta, refresh, refreshing, refreshMsg, refreshFailures, exportJson, exportCsvFile, importText, mergeText, importNote, restoreDemo, clearAll, setCacheUrl, bgSync, setBgSync, online, readonly } = usePlan();
   const fileRef = useRef<HTMLInputElement>(null);
   const mergeRef = useRef<HTMLInputElement>(null);
   const checked = useRef(false);
@@ -22,6 +22,15 @@ export function DataPage() {
       void checkBackground().then(setBgSync);
     }
   }, [setBgSync]);
+
+  if (readonly) {
+    return (
+      <section className="card px-4 py-4">
+        <h2 className="text-sm font-medium text-pine">只读快照</h2>
+        <p className="mt-2 text-sm leading-6 text-muted">这份链接只用来查看分享当时的数字。不能导入、同步或清空，也不会写入这台设备上的账本。</p>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-6">

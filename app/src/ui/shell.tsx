@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { encodeShare, loadShare, shareHref } from "../domain/share.ts";
 import { bookNeedsRefresh } from "../prices.ts";
-import type { Cur } from "../domain/types.ts";
+import type { Cur, Doc } from "../domain/types.ts";
 import { PlanProvider, usePlan, type AskOptions, type ViewId } from "../plan-context.tsx";
 import { subscribeUpdate } from "../pwa.ts";
 import { AssetDrawer } from "./drawer.tsx";
@@ -66,25 +67,80 @@ function NavIcon({ id }: { id: ViewId }) {
 }
 
 function RateRow() {
-  const { doc, editPlan } = usePlan();
+  const { doc, editPlan, readonly } = usePlan();
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <label className="flex min-w-0 items-center gap-2">
         <span className="shrink-0 text-muted">1 USD =</span>
-        <input aria-label="美元兑人民币汇率" inputMode="decimal" value={doc.plan.rate} placeholder="汇率" className="h-9 w-24 rounded-lg border border-line bg-white px-2 text-base tabular text-ink outline-none" onChange={(event) => editPlan((plan) => ({ ...plan, rate: event.target.value }))} />
+        <input aria-label="美元兑人民币汇率" inputMode="decimal" readOnly={readonly} value={doc.plan.rate} placeholder="汇率" className="h-9 w-24 rounded-lg border border-line bg-white px-2 text-base tabular text-ink outline-none" onChange={(event) => editPlan((plan) => ({ ...plan, rate: event.target.value }))} />
         <span className="shrink-0 text-muted">CNY</span>
       </label>
-      <button type="button" aria-pressed={doc.plan.rateAuto} className="min-h-9 rounded-full bg-white px-3 text-xs text-ink shadow-sm" onClick={() => editPlan((plan) => ({ ...plan, rateAuto: !plan.rateAuto }))}>
+      <button type="button" aria-pressed={doc.plan.rateAuto} disabled={readonly} className="min-h-9 rounded-full bg-white px-3 text-xs text-ink shadow-sm disabled:opacity-60" onClick={() => editPlan((plan) => ({ ...plan, rateAuto: !plan.rateAuto }))}>
         {doc.plan.rateAuto ? "随行情更新" : "汇率已锁定"}
       </button>
     </div>
   );
 }
 
+function ShareDialog({ onClose }: { onClose: () => void }) {
+  const { doc } = usePlan();
+  const [url, setUrl] = useState("");
+  const [note, setNote] = useState("正在生成链接…");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let cancel = false;
+    void encodeShare(doc)
+      .then((fragment) => {
+        if (cancel) return;
+        setUrl(shareHref(location.href, fragment));
+        setNote("");
+      })
+      .catch((error: unknown) => {
+        if (!cancel) setNote(error instanceof Error ? error.message : "没能生成链接。");
+      });
+    return () => {
+      cancel = true;
+    };
+    // Snapshot the book open in this dialog. Later price ticks must not cancel the link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div className="fixed inset-0 z-50 bg-ink/40" role="presentation">
+      <div role="dialog" aria-modal="true" aria-labelledby="share-title" className="fixed top-1/2 left-1/2 z-50 max-h-[80dvh] w-[min(100%-2rem,32rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl bg-card p-5 text-ink shadow-lg">
+        <h2 id="share-title" className="text-lg font-medium">分享只读快照</h2>
+        <p className="mt-2 text-sm leading-6 text-muted">
+          分享的是现在这份账本。对方打开链接能看到实际数字，不能修改，也不会改写对方设备上已有的账本。之后你在这台设备上再改持仓，这份链接不会跟着变。链接里就是这些数字，不要发给不该看的人。里面没有同步令牌或同步密码。
+        </p>
+        <label className="mt-4 grid gap-1 text-sm">
+          <span className="text-muted">分享链接</span>
+          <input readOnly aria-label="分享链接" value={url} className="h-11 w-full rounded-xl border border-line bg-paper px-3 text-xs text-ink" onFocus={(event) => event.currentTarget.select()} />
+        </label>
+        {note ? <p className="mt-2 text-sm text-muted">{note}</p> : null}
+        {copied ? <p className="mt-2 text-sm text-pine">已复制。</p> : null}
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          <Button variant="outline" onClick={onClose}>关闭</Button>
+          <Button
+            disabled={!url}
+            onClick={() => {
+              const done = () => setCopied(true);
+              if (navigator.clipboard?.writeText) {
+                void navigator.clipboard.writeText(url).then(done).catch(() => setNote("没有写入剪贴板。请选中上面的链接复制。"));
+              } else setNote("请选中上面的链接复制。");
+            }}
+          >
+            复制链接
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Shell() {
-  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, refreshFailures, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset, syncConfigured } = usePlan();
+  const { ready, loadError, doc, view, setView, setDisp, online, saveLabel, refresh, refreshing, refreshMsg, refreshFailures, reminder, exportJson, snooze, maskMoney, setMaskMoney, selectedId, openAsset, syncConfigured, readonly } = usePlan();
+  const [sharing, setSharing] = useState(false);
   const stale = bookNeedsRefresh(doc.plan);
-  const place = syncConfigured ? "密文可同步到私有仓库" : "只存在这台设备";
+  const place = readonly ? "只读快照" : syncConfigured ? "密文可同步到私有仓库" : "只存在这台设备";
   const [update, setUpdate] = useState<(() => Promise<void>) | null>(null);
   const [later, setLater] = useState(false);
   const [more, setMore] = useState(false);
@@ -115,7 +171,7 @@ function Shell() {
       </aside>
       <div className="min-w-0">
         <header className="sticky top-0 z-20 border-b border-line/80 bg-paper/95 px-4 py-3 backdrop-blur lg:px-8 pt-[max(0.75rem,env(safe-area-inset-top))]">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="lg:hidden">
               <p className="text-xs text-muted">{place}</p>
               <h1 className="text-lg font-semibold">资产规划</h1>
@@ -129,7 +185,8 @@ function Shell() {
                   </button>
                 ))}
               </div>
-              <EyeButton masked={maskMoney} onToggle={() => setMaskMoney(!maskMoney)} />
+              {readonly ? null : <button type="button" className="min-h-10 rounded-full bg-white px-3 text-sm text-ink shadow-sm" onClick={() => setSharing(true)}>分享</button>}
+              {readonly ? null : <EyeButton masked={maskMoney} onToggle={() => setMaskMoney(!maskMoney)} />}
             </div>
           </div>
           <div className="mt-3">
@@ -138,6 +195,7 @@ function Shell() {
         </header>
         <main className="px-4 py-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:pb-10">
           <p className="mb-3 text-xs text-muted" aria-live="polite">{online ? "在线" : "离线"} · {saveLabel}</p>
+          {readonly ? <p className="mb-3 rounded-2xl bg-gold/10 px-3 py-2 text-sm leading-6">这是一份只读快照。数字是分享当时的持仓，可以看到实际金额。不能修改，也不会写入这台设备上的账本。之后对方再改自己的持仓，这里不会跟着变。</p> : null}
           {refreshFailures.length > 0 ? (
             <details className="mb-3 rounded-2xl bg-gold/10 px-3 py-2 text-sm">
               <summary className="cursor-pointer">{refreshMsg || `${refreshFailures.length} 项价格没有更新`}</summary>
@@ -158,7 +216,7 @@ function Shell() {
             </div>
           ) : null}
           {online ? null : <p className="mb-3 rounded-2xl bg-gold/10 px-3 py-2 text-sm leading-6">当前离线。可以查看和修改，价格要联网后才能更新。</p>}
-          {online && stale ? (
+          {!readonly && online && stale ? (
             <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-gold/10 px-3 py-2">
               <p className="text-sm leading-6">{doc.plan.lastFetchAt ? "距离上次成功更新已超过 8 小时。" : "还没有成功更新过自动价格。"}</p>
               <Button size="sm" disabled={refreshing} onClick={() => void refresh(true)}>现在更新价格</Button>
@@ -213,6 +271,7 @@ function Shell() {
         </div>
       ) : null}
       {selectedId ? <AssetDrawer id={selectedId} onClose={() => openAsset(null)} /> : null}
+      {sharing ? <ShareDialog onClose={() => setSharing(false)} /> : null}
     </div>
   );
 }
@@ -234,8 +293,36 @@ function AskDialog({ ask, onChoose }: { ask: AskOptions; onChoose: (choice: "con
 }
 
 export function App() {
+  const sharedHash = typeof location !== "undefined" && location.hash.startsWith("#share=");
+  const [gate, setGate] = useState<"live" | "pending" | "bad" | Doc>(sharedHash ? "pending" : "live");
   const [ask, setAsk] = useState<AskOptions | null>(null);
   const resolver = useState<{ current: ((choice: "confirm" | "alt" | "cancel") => void) | null }>(() => ({ current: null }))[0];
+
+  useEffect(() => {
+    let cancel = false;
+    const open = () => {
+      if (!location.hash.startsWith("#share=")) return;
+      setGate("pending");
+      void loadShare(location.hash, {
+        maskMoney: true,
+        write() {
+          throw new Error("分享链接不能写入账本");
+        },
+      })
+        .then((session) => {
+          if (!cancel) setGate(session ? session.doc : "bad");
+        })
+        .catch(() => {
+          if (!cancel) setGate("bad");
+        });
+    };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => {
+      cancel = true;
+      window.removeEventListener("hashchange", open);
+    };
+  }, []);
 
   function request(options: AskOptions) {
     return new Promise<"confirm" | "alt" | "cancel">((resolve) => {
@@ -244,8 +331,19 @@ export function App() {
     });
   }
 
+  if (gate === "pending") return <p className="px-5 py-10 text-sm text-muted">正在打开分享…</p>;
+  if (gate === "bad") {
+    return (
+      <section className="px-5 py-10">
+        <h1 className="text-lg font-medium">无法打开这份分享</h1>
+        <p className="mt-2 text-sm leading-6 text-muted">链接不完整或已损坏。没有写入这台设备上的账本。</p>
+        <a className="mt-4 inline-flex min-h-11 items-center text-sm text-pine" href={location.pathname}>回到本机账本</a>
+      </section>
+    );
+  }
+
   return (
-    <PlanProvider ask={request}>
+    <PlanProvider ask={request} shared={gate === "live" ? null : gate}>
       <Shell />
       {ask ? (
         <AskDialog
