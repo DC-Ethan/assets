@@ -5,8 +5,8 @@ import { assetReturn, nativeFigures, sectionLabel } from "../domain/returns.ts";
 import type { Hold } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { TransferSheet } from "./holdings.tsx";
-import { GroupCount, SectionCount } from "./count.tsx";
-import { Button } from "./bits.tsx";
+import { CashCurCount, GroupCount, SectionCount } from "./count.tsx";
+import { Button, Toggle } from "./bits.tsx";
 import { shown, tone } from "./show.tsx";
 
 function finiteMoney(raw: string, cur: Hold["cur"]): string | null {
@@ -41,7 +41,21 @@ function RowFigures({ hold }: { hold: Hold }) {
   );
 }
 
-function AssetTable({ holds, price }: { holds: Hold[]; price: boolean }) {
+function IncludeSwitch({ hold }: { hold: Hold }) {
+  const { patchHold, readonly } = usePlan();
+  const name = hold.ticker || hold.name || "这笔";
+  return (
+    <Toggle
+      label={`${name}计入总资产`}
+      checked={hold.inc !== false}
+      onChange={(checked) => {
+        if (!readonly) patchHold(hold.id, { inc: checked });
+      }}
+    />
+  );
+}
+
+function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price: boolean; rowToggle?: boolean }) {
   const { openAsset, maskMoney } = usePlan();
   if (holds.length === 0) return <p className="card px-4 py-6 text-sm leading-6 text-muted">这一栏还是空的。添加之后，点一行可以看走势、逻辑和交易流水。</p>;
   const qtyLabel = holds[0]?.section === "cash" ? "金额" : price ? "数量" : "本金";
@@ -51,13 +65,14 @@ function AssetTable({ holds, price }: { holds: Hold[]; price: boolean }) {
         <table className="w-full table-fixed text-sm">
           <thead className="bg-paper text-left text-xs text-muted">
             <tr>
-              <th className="w-[28%] px-3 py-3 font-medium">名称</th>
+              <th className="w-[24%] px-3 py-3 font-medium">名称</th>
               <th className="px-2 py-3 text-right font-medium">{qtyLabel}</th>
               <th className="px-2 py-3 text-right font-medium">成本</th>
               {price ? <th className="px-2 py-3 text-right font-medium">现价</th> : null}
               <th className="px-2 py-3 text-right font-medium">市值</th>
               <th className="px-2 py-3 text-right font-medium">收益</th>
               <th className="px-2 py-3 text-right font-medium">收益率</th>
+              {rowToggle ? <th className="w-24 px-2 py-3 text-center font-medium">计入总资产</th> : null}
             </tr>
           </thead>
           <tbody>
@@ -71,6 +86,11 @@ function AssetTable({ holds, price }: { holds: Hold[]; price: boolean }) {
                 <td className="px-2 py-3 text-right tabular">{shown(costText(hold), maskMoney)}</td>
                 {price ? <td className="px-2 py-3 text-right tabular">{hold.px.trim() ? money(Number(hold.px), hold.cur) : "—"}</td> : null}
                 <RowFigures hold={hold} />
+                {rowToggle ? (
+                  <td className="px-2 py-3 text-center" onClick={(event) => event.stopPropagation()}>
+                    <IncludeSwitch hold={hold} />
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>
@@ -81,14 +101,19 @@ function AssetTable({ holds, price }: { holds: Hold[]; price: boolean }) {
           const native = nativeFigures(hold);
           const priced = price && hold.px.trim();
           return (
-            <li key={hold.id}>
-              <button type="button" className="card w-full px-4 py-4 text-left" onClick={() => openAsset(hold.id)}>
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="font-medium">{hold.ticker || hold.name || "未命名"}</span>
+            <li key={hold.id} className="card px-4 py-4">
+              <div className="flex items-start justify-between gap-3">
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => openAsset(hold.id)}>
+                  <span className="block font-medium">{hold.ticker || hold.name || "未命名"}</span>
+                  <span className="mt-1 block text-xs text-muted">{qtyLabel} {shown(qtyText(hold.qty), maskMoney)} · 成本 {shown(costText(hold), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</span>
+                </button>
+                <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="tabular text-sm">{shown(native.market == null ? "—" : money(native.market, hold.cur), maskMoney)}</span>
+                  {rowToggle ? <IncludeSwitch hold={hold} /> : null}
                 </div>
-                <p className="mt-1 text-xs text-muted">{qtyLabel} {shown(qtyText(hold.qty), maskMoney)} · 成本 {shown(costText(hold), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</p>
-                <p className={`mt-2 text-sm tabular ${tone(native.pnl)}`}>收益 {shown(native.pnl == null ? "—" : money(native.pnl, hold.cur), maskMoney)} · {shown(signedPct(native.rate), maskMoney)}</p>
+              </div>
+              <button type="button" className="mt-2 w-full text-left" onClick={() => openAsset(hold.id)}>
+                <span className={`text-sm tabular ${tone(native.pnl)}`}>收益 {shown(native.pnl == null ? "—" : money(native.pnl, hold.cur), maskMoney)} · {shown(signedPct(native.rate), maskMoney)}</span>
               </button>
             </li>
           );
@@ -111,7 +136,7 @@ export function UsPage() {
         {readonly ? null : <Button onClick={() => addPosition("us")}>添加股票</Button>}
       </div>
       <GroupCount group="us" label="美股" />
-      <AssetTable holds={holds} price />
+      <AssetTable holds={holds} price rowToggle />
     </section>
   );
 }
@@ -182,11 +207,6 @@ export function CryptoPage() {
         <p className="mt-1 text-sm leading-6 text-muted">比特币跟公开行情。双币和稳定币理财手工填写，调仓仍会写入变更记录。</p>
       </div>
       <GroupCount group="crypto" label="加密" />
-      <div className="grid gap-2 sm:grid-cols-3">
-        <SectionCount section="btc" label="比特币" />
-        <SectionCount section="dual" label="双币" />
-        <SectionCount section="stable" label="稳定币" />
-      </div>
       <div role="tablist" aria-label="加密分类" className="flex gap-2">
         {([["btc", "比特币"], ["dual", "双币"], ["stable", "稳定币"]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "min-h-10 rounded-full bg-ink px-4 text-sm text-white" : "min-h-10 rounded-full bg-white px-4 text-sm"} onClick={() => setTab(id)}>
@@ -199,6 +219,7 @@ export function CryptoPage() {
           <Button onClick={() => addPosition(tab)}>{tab === "btc" ? "添加比特币" : tab === "dual" ? "添加双币" : "添加稳定币"}</Button>
         </div>
       )}
+      <SectionCount section={tab} label={tab === "btc" ? "比特币" : tab === "dual" ? "双币" : "稳定币"} />
       {tab === "dual" ? <DualList holds={holds} /> : <AssetTable holds={holds} price={tab === "btc"} />}
     </section>
   );
@@ -225,9 +246,9 @@ export function CashPage() {
         )}
       </div>
       <GroupCount group="cash" label="现金" />
-      <h3 className="text-sm font-medium text-muted">美元</h3>
+      <CashCurCount cur="USD" label="美元" />
       <AssetTable holds={usd} price={false} />
-      <h3 className="text-sm font-medium text-muted">人民币</h3>
+      <CashCurCount cur="CNY" label="人民币" />
       <AssetTable holds={cny} price={false} />
       {transfer ? <TransferSheet onClose={() => setTransfer(false)} /> : null}
     </section>
@@ -247,7 +268,7 @@ export function OtherPage() {
         {readonly ? null : <Button onClick={() => addPosition("other")}>添加一笔</Button>}
       </div>
       <GroupCount group="other" label="其他" />
-      <AssetTable holds={holds} price />
+      <AssetTable holds={holds} price rowToggle />
     </section>
   );
 }
