@@ -11,7 +11,7 @@ function amount(value: number | null, policy: Policy): string {
 }
 
 function PolicyCard({ policy }: { policy: Policy }) {
-  const { patchPol, removePol, maskMoney } = usePlan();
+  const { patchPol, removePol, maskMoney, readonly } = usePlan();
   const quote = quotePolicy(policy);
   const set = (patch: Partial<Policy>) => patchPol(policy.id, patch);
   return (
@@ -54,13 +54,13 @@ function PolicyCard({ policy }: { policy: Policy }) {
       </div>
       <Field label="备注"><Area value={policy.note} onChange={(event) => set({ note: event.target.value })} /></Field>
       <p className="text-xs leading-5 text-muted">周年日过后，当年这一期默认已缴。已缴 {quote.paymentsPaid ?? "—"} / {quote.payments ?? "—"} 期。保额不计入总资产。</p>
-      <Button variant="danger" onClick={() => void removePol(policy.id)}>删除保单</Button>
+      {readonly ? null : <Button variant="danger" onClick={() => void removePol(policy.id)}>删除保单</Button>}
     </article>
   );
 }
 
 export function InsurancePage() {
-  const { doc, maskMoney, addPol, openAsset } = usePlan();
+  const { doc, maskMoney, addPol, openAsset, readonly } = usePlan();
   const policies = doc.plan.policies ?? [];
   const legacy = doc.plan.holds.filter((hold) => hold.section === "insurance");
   const totals = formatInsuranceTotals(policies);
@@ -71,7 +71,7 @@ export function InsurancePage() {
           <h2 className="text-base font-medium">港险</h2>
           <p className="mt-1 text-sm leading-6 text-muted">已缴和待缴按生效日和缴费年期自动算：今年的周年日过了，当年这一期算已缴。也可以手动覆盖。</p>
         </div>
-        <Button onClick={addPol}>添加保单</Button>
+        {readonly ? null : <Button onClick={addPol}>添加保单</Button>}
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <article className="card px-4 py-4"><h3 className="text-xs text-muted">已缴总额</h3><p className="mt-2 text-2xl font-semibold tabular">{shown(totals.paid, maskMoney)}</p></article>

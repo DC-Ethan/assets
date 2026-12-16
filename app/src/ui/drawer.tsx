@@ -47,7 +47,7 @@ function MiniTrend({ id }: { id: string }) {
 }
 
 function AdjustBox({ holding }: { holding: Hold }) {
-  const { adjust } = usePlan();
+  const { adjust, readonly } = usePlan();
   const [direction, setDirection] = useState<"in" | "out">("in");
   const [qty, setQty] = useState("");
   const [price, setPrice] = useState("");
@@ -55,6 +55,7 @@ function AdjustBox({ holding }: { holding: Hold }) {
   const [at, setAt] = useState(() => localStamp());
   const [error, setError] = useState("");
   const preview = previewCostSentence(holding, direction, qty, price);
+  if (readonly) return null;
   return (
     <form
       className="grid gap-3 rounded-2xl bg-paper p-3"
@@ -95,7 +96,7 @@ function AdjustBox({ holding }: { holding: Hold }) {
 }
 
 export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }) {
-  const { doc, maskMoney, patchHold, commitQty, removeHold, ensureCat } = usePlan();
+  const { doc, maskMoney, patchHold, commitQty, removeHold, ensureCat, readonly } = usePlan();
   const qtyAtFocus = useRef<string | null>(null);
   const hold = doc.plan.holds.find((item) => item.id === id);
   if (!hold) {
@@ -295,7 +296,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
             <h3 className="mb-2 text-sm font-medium">交易流水</h3>
             <HistoryList entries={entries} showHolding={false} />
           </div>
-          <Button variant="danger" onClick={() => void removeHold(hold.id)}>删除这笔记</Button>
+          {readonly ? null : <Button variant="danger" onClick={() => void removeHold(hold.id)}>删除这笔记</Button>}
         </div>
       </aside>
     </div>

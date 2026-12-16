@@ -1,3 +1,4 @@
+import { countsInTotal } from "./count.ts";
 import { anniversary, formatInsuranceTotals, quotePolicy } from "./insurance.ts";
 import { cents, filled, fx, num, rateOf } from "./money.ts";
 import { assetReturn } from "./returns.ts";
@@ -75,7 +76,7 @@ export function overviewCards(plan: Plan, today = new Date()): OverviewCards {
   let usPnlRows = 0;
   let usDividendRows = 0;
   for (const hold of plan.holds) {
-    if (hold.section !== "us" || hold.inc === false) continue;
+    if (hold.section !== "us" || !countsInTotal(hold, plan.omit)) continue;
     const row = assetReturn(plan, hold, today);
     if (row.market != null) {
       usMarket = cents(usMarket + row.market);

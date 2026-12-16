@@ -5,6 +5,7 @@ import { assetReturn, nativeFigures, sectionLabel } from "../domain/returns.ts";
 import type { Hold } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { TransferSheet } from "./holdings.tsx";
+import { GroupCount, SectionCount } from "./count.tsx";
 import { Button } from "./bits.tsx";
 import { shown, tone } from "./show.tsx";
 
@@ -98,7 +99,7 @@ function AssetTable({ holds, price }: { holds: Hold[]; price: boolean }) {
 }
 
 export function UsPage() {
-  const { doc, addPosition } = usePlan();
+  const { doc, addPosition, readonly } = usePlan();
   const holds = doc.plan.holds.filter((hold) => hold.section === "us");
   return (
     <section className="grid gap-4">
@@ -107,8 +108,9 @@ export function UsPage() {
           <h2 className="text-base font-medium">美股</h2>
           <p className="mt-1 text-sm leading-6 text-muted">代码、数量、成本价、现价、平台和税后累计股息。数量可以是碎股，例如 0.137。常见代码用每天的公开收盘价；不在那份宽泛名单里的，超过 24 小时才现拉。</p>
         </div>
-        <Button onClick={() => addPosition("us")}>添加股票</Button>
+        {readonly ? null : <Button onClick={() => addPosition("us")}>添加股票</Button>}
       </div>
+      <GroupCount group="us" label="美股" />
       <AssetTable holds={holds} price />
     </section>
   );
@@ -170,7 +172,7 @@ function DualList({ holds }: { holds: Hold[] }) {
 }
 
 export function CryptoPage() {
-  const { doc, addPosition } = usePlan();
+  const { doc, addPosition, readonly } = usePlan();
   const [tab, setTab] = useState<"btc" | "dual" | "stable">("btc");
   const holds = doc.plan.holds.filter((hold) => hold.section === tab);
   return (
@@ -179,6 +181,12 @@ export function CryptoPage() {
         <h2 className="text-base font-medium">加密资产</h2>
         <p className="mt-1 text-sm leading-6 text-muted">比特币跟公开行情。双币和稳定币理财手工填写，调仓仍会写入变更记录。</p>
       </div>
+      <GroupCount group="crypto" label="加密" />
+      <div className="grid gap-2 sm:grid-cols-3">
+        <SectionCount section="btc" label="比特币" />
+        <SectionCount section="dual" label="双币" />
+        <SectionCount section="stable" label="稳定币" />
+      </div>
       <div role="tablist" aria-label="加密分类" className="flex gap-2">
         {([["btc", "比特币"], ["dual", "双币"], ["stable", "稳定币"]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "min-h-10 rounded-full bg-ink px-4 text-sm text-white" : "min-h-10 rounded-full bg-white px-4 text-sm"} onClick={() => setTab(id)}>
@@ -186,16 +194,18 @@ export function CryptoPage() {
           </button>
         ))}
       </div>
-      <div className="flex justify-end">
-        <Button onClick={() => addPosition(tab)}>{tab === "btc" ? "添加比特币" : tab === "dual" ? "添加双币" : "添加稳定币"}</Button>
-      </div>
+      {readonly ? null : (
+        <div className="flex justify-end">
+          <Button onClick={() => addPosition(tab)}>{tab === "btc" ? "添加比特币" : tab === "dual" ? "添加双币" : "添加稳定币"}</Button>
+        </div>
+      )}
       {tab === "dual" ? <DualList holds={holds} /> : <AssetTable holds={holds} price={tab === "btc"} />}
     </section>
   );
 }
 
 export function CashPage() {
-  const { doc, addPosition } = usePlan();
+  const { doc, addPosition, readonly } = usePlan();
   const [transfer, setTransfer] = useState(false);
   const holds = doc.plan.holds.filter((hold) => hold.section === "cash");
   const usd = holds.filter((hold) => hold.cur === "USD");
@@ -207,11 +217,14 @@ export function CashPage() {
           <h2 className="text-base font-medium">现金</h2>
           <p className="mt-1 text-sm leading-6 text-muted">美元和人民币记在一起。汇率在页顶，可以锁定。默认成本等于面额，收益是 0，直到你改成本。</p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" disabled={doc.plan.holds.length < 2} onClick={() => setTransfer(true)}>换汇 / 出金</Button>
-          <Button onClick={() => addPosition("cash")}>添加现金</Button>
-        </div>
+        {readonly ? null : (
+          <div className="flex gap-2">
+            <Button variant="outline" disabled={doc.plan.holds.length < 2} onClick={() => setTransfer(true)}>换汇 / 出金</Button>
+            <Button onClick={() => addPosition("cash")}>添加现金</Button>
+          </div>
+        )}
       </div>
+      <GroupCount group="cash" label="现金" />
       <h3 className="text-sm font-medium text-muted">美元</h3>
       <AssetTable holds={usd} price={false} />
       <h3 className="text-sm font-medium text-muted">人民币</h3>
@@ -222,7 +235,7 @@ export function CashPage() {
 }
 
 export function OtherPage() {
-  const { doc, addPosition } = usePlan();
+  const { doc, addPosition, readonly } = usePlan();
   const holds = doc.plan.holds.filter((hold) => (hold.section ?? "other") === "other");
   return (
     <section className="grid gap-4">
@@ -231,8 +244,9 @@ export function OtherPage() {
           <h2 className="text-base font-medium">其他</h2>
           <p className="mt-1 text-sm leading-6 text-muted">黄金和没有归到美股、加密、现金、港险的旧持仓留在这里，数量和记录都还在。</p>
         </div>
-        <Button onClick={() => addPosition("other")}>添加一笔</Button>
+        {readonly ? null : <Button onClick={() => addPosition("other")}>添加一笔</Button>}
       </div>
+      <GroupCount group="other" label="其他" />
       <AssetTable holds={holds} price />
     </section>
   );

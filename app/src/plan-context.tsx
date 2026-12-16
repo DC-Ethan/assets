@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { setGroupIncluded, setSectionIncluded } from "./domain/count.ts";
 import { applyDemo } from "./domain/demo.ts";
 import { insuranceTotals, type InsuranceTotals } from "./domain/insurance.ts";
 import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.ts";
@@ -9,7 +10,7 @@ import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { portfolioReturns, setYearStartTotal, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
 import { BackupError } from "./domain/io.ts";
-import type { Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
+import type { AssetGroup, AssetSection, Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
 import { mergePriceResult, refreshPrices, withRefreshLock } from "./prices.ts";
 import { idbGet, idbSet } from "./idb.ts";
 import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, saveSyncBackup } from "./storage.ts";
@@ -50,6 +51,9 @@ interface PlanApi {
   reminder: boolean;
   maskMoney: boolean;
   setMaskMoney: (value: boolean) => void;
+  readonly: boolean;
+  setGroupCounted: (group: AssetGroup, counted: boolean) => void;
+  setSectionCounted: (section: AssetSection, counted: boolean) => void;
   selectedId: string | null;
   openAsset: (id: string | null) => void;
   returns: ReturnReport;
@@ -121,8 +125,9 @@ function download(name: string, text: string, mime: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function PlanProvider({ children, ask }: { children: ReactNode; ask: (options: AskOptions) => Promise<AskResult> }) {
-  const [doc, setDoc] = useState<Doc>(() => emptyDoc());
+export function PlanProvider({ children, ask, shared = null }: { children: ReactNode; ask: (options: AskOptions) => Promise<AskResult>; shared?: Doc | null }) {
+  const readonly = shared != null;
+  const [doc, setDoc] = useState<Doc>(() => shared ?? emptyDoc());
   const [meta, setMeta] = useState<Meta>({});
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -148,19 +153,22 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
   askRef.current = ask;
 
   const replaceDoc = useCallback((next: Doc) => {
+    if (readonly) return;
     docRef.current = next;
     setDoc(next);
-  }, []);
+  }, [readonly]);
 
   const editPlan = useCallback(
     (recipe: (plan: Plan) => Plan) => {
+      if (readonly) return;
       replaceDoc({ ...docRef.current, plan: recipe(docRef.current.plan) });
     },
-    [replaceDoc],
+    [readonly, replaceDoc],
   );
 
   const refresh = useCallback(
     async (force = false) => {
+      if (readonly) return;
       if (!force && !bookNeedsRefresh(docRef.current.plan)) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setRefreshMsg("离线，未更新价格");
@@ -190,10 +198,15 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         setRefreshing(false);
       }
     },
-    [replaceDoc],
+    [readonly, replaceDoc],
   );
 
   useEffect(() => {
+    if (readonly) {
+      setReady(true);
+      setSaveLabel("只读快照");
+      return;
+    }
     let cancel = false;
     Promise.all([loadMigrated(), loadMeta(), loadEnvelope()])
       .then(([loaded, storedMeta, envelope]) => {
@@ -213,17 +226,18 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
     return () => {
       cancel = true;
     };
-  }, [replaceDoc]);
+  }, [readonly, replaceDoc]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || readonly) return;
     const timer = window.setTimeout(() => {
       if (navigator.onLine && bookNeedsRefresh(docRef.current.plan)) void refresh(false);
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [ready, refresh]);
+  }, [ready, readonly, refresh]);
 
   useEffect(() => {
+    if (readonly) return;
     const onLine = () => setOnline(navigator.onLine);
     const onVisible = () => {
       if (document.visibilityState === "visible" && navigator.onLine && bookNeedsRefresh(docRef.current.plan)) void refresh(false);
@@ -236,10 +250,10 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       window.removeEventListener("offline", onLine);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh]);
+  }, [readonly, refresh]);
 
   useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
+    if (readonly || !("serviceWorker" in navigator)) return;
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type !== "prices-updated") return;
       const tag = document.activeElement?.tagName;
@@ -253,10 +267,10 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
     };
     navigator.serviceWorker.addEventListener("message", onMessage);
     return () => navigator.serviceWorker.removeEventListener("message", onMessage);
-  }, [replaceDoc]);
+  }, [readonly, replaceDoc]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || readonly) return;
     setSaveLabel("保存中");
     const snapshot = doc;
     const timer = window.setTimeout(() => {
@@ -268,13 +282,14 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         .catch(() => setSaveLabel("没能写入本机存储"));
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [doc, ready]);
+  }, [doc, ready, readonly]);
 
   const updateMeta = useCallback((next: Meta) => {
+    if (readonly) return;
     metaRef.current = next;
     setMeta(next);
     void saveMeta(next);
-  }, []);
+  }, [readonly]);
 
   const runSync = useCallback((manual: boolean, stillCurrent?: () => boolean) => {
     const task = async () => {
@@ -383,16 +398,16 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
   }, [updateMeta]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || readonly) return;
     let current = true;
     void runSync(false, () => current);
     return () => {
       current = false;
     };
-  }, [ready, runSync]);
+  }, [ready, readonly, runSync]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || readonly) return;
     let current = true;
     const onVisible = () => {
       if (document.visibilityState === "visible") void runSync(false, () => current);
@@ -402,17 +417,18 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       current = false;
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [ready, runSync]);
+  }, [ready, readonly, runSync]);
 
   const markExported = useCallback(() => {
     updateMeta({ ...metaRef.current, lastExportAt: new Date().toISOString(), snoozeUntil: undefined });
   }, [updateMeta]);
 
   const reminder = useMemo(() => {
+    if (readonly) return false;
     if (!(doc.plan.holds.length > 0 || doc.plan.cats.length > 0 || (doc.plan.policies ?? []).length > 0)) return false;
     if (meta.snoozeUntil && Date.parse(meta.snoozeUntil) > Date.now()) return false;
     return !meta.lastExportAt || Date.now() - Date.parse(meta.lastExportAt) > 7 * 24 * 60 * 60 * 1000;
-  }, [doc.plan.holds.length, doc.plan.cats.length, doc.plan.policies, meta.lastExportAt, meta.snoozeUntil]);
+  }, [readonly, doc.plan.holds.length, doc.plan.cats.length, doc.plan.policies, meta.lastExportAt, meta.snoozeUntil]);
 
   const summary = useMemo(() => summarize(doc.plan), [doc.plan]);
   const returns = useMemo(() => portfolioReturns(doc.plan), [doc.plan]);
@@ -438,8 +454,14 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       bgSync,
       catError,
       reminder,
-      maskMoney: !!meta.maskMoney,
-      setMaskMoney: (value) => updateMeta({ ...metaRef.current, maskMoney: value }),
+      maskMoney: readonly ? false : !!meta.maskMoney,
+      setMaskMoney: (value) => {
+        if (readonly) return;
+        updateMeta({ ...metaRef.current, maskMoney: value });
+      },
+      readonly,
+      setGroupCounted: (group, counted) => editPlan((plan) => setGroupIncluded(plan, group, counted)),
+      setSectionCounted: (section, counted) => editPlan((plan) => setSectionIncluded(plan, section, counted)),
       selectedId,
       openAsset: setSelectedId,
       returns,
@@ -450,24 +472,28 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       patchHold: (id, patch) => editPlan((plan) => patchHolding(plan, id, patch)),
       commitQty: (id, from, to) => editPlan((plan) => syncPrincipals(logQtyEdit(plan, id, from, to, createId("log")).plan)),
       adjust: (id, input) => {
+        if (readonly) return "这是只读快照，不能修改。";
         const result = adjustHolding(docRef.current.plan, id, input, createId("log"));
         if (result.error) return result.error;
         replaceDoc({ ...docRef.current, plan: syncPrincipals(result.plan) });
         return null;
       },
       transfer: (input) => {
+        if (readonly) return "这是只读快照，不能修改。";
         const result = transferHoldings(docRef.current.plan, input, { outId: createId("log"), inId: createId("log"), pairId: createId("pair") });
         if (result.error) return result.error;
         replaceDoc({ ...docRef.current, plan: syncPrincipals(result.plan) });
         return null;
       },
       editEntry: (id, patch) => {
+        if (readonly) return "这是只读快照，不能修改。";
         const result = editLedgerEntry(docRef.current.plan, id, patch);
         if (result.error) return result.error;
         replaceDoc({ ...docRef.current, plan: result.plan });
         return null;
       },
       deleteEntry: async (id, revert) => {
+        if (readonly) return;
         const result = deleteLedgerEntry(docRef.current.plan, id, revert);
         if (result.error) return;
         replaceDoc({ ...docRef.current, plan: result.plan });
@@ -492,12 +518,14 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       },
       patchPol: (id, patch) => editPlan((plan) => patchPolicy(plan, id, patch)),
       removePol: async (id) => {
+        if (readonly) return;
         const ok = await ask({ title: "删除这张保单？", body: "只从这台设备上删除。不会影响其他板块。", confirmLabel: "删除", danger: true });
         if (ok === "confirm") editPlan((plan) => removePolicy(plan, id));
       },
       patchSnapshot: (id, patch) => editPlan((plan) => upsertSnapshotItem(plan, new Date().getFullYear(), id, patch)),
       setYearTotal: (total) => editPlan((plan) => setYearStartTotal(plan, new Date().getFullYear(), total)),
       removeHold: async (id) => {
+        if (readonly) return;
         const ok = await ask({ title: "删除这只持仓？", body: "只从这台设备上删除。这只持仓的变更记录会一起删除。", confirmLabel: "删除", danger: true });
         if (ok === "confirm") editPlan((plan) => removeHolding(plan, id));
       },
@@ -516,6 +544,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         setView("rebalance");
       },
       removeCat: async (id) => {
+        if (readonly) return;
         const ok = await ask({ title: "删除这个类别？", body: "类别里的持仓会变成未分类，持仓本身还在。变更记录仍留在各只持仓上。", confirmLabel: "删除类别", danger: true });
         if (ok === "confirm") editPlan((plan) => removeCategory(plan, id));
       },
@@ -529,6 +558,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         markExported();
       },
       importText: async (text) => {
+        if (readonly) return;
         try {
           const parsed = parseBackupText(text);
           const ok = await ask({
@@ -546,6 +576,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         }
       },
       mergeText: async (text) => {
+        if (readonly) return;
         try {
           const raw = JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
           const merged = mergeBackup(docRef.current.plan, raw);
@@ -562,6 +593,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         }
       },
       restoreDemo: async () => {
+        if (readonly) return;
         const hasData = docRef.current.plan.holds.length > 0 || docRef.current.plan.cats.length > 0 || (docRef.current.plan.policies ?? []).length > 0;
         if (hasData) {
           const ok = await ask({
@@ -578,6 +610,7 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
         if (navigator.onLine) void refresh(true);
       },
       clearAll: async () => {
+        if (readonly) return;
         const ok = await ask({ title: "清空持仓和类别？", body: "持仓、类别和变更记录都会从这台设备清掉。建议先导出备份。", confirmLabel: "清空", danger: true });
         if (ok === "confirm") editPlan(clearHoldings);
       },
@@ -594,11 +627,11 @@ export function PlanProvider({ children, ask }: { children: ReactNode; ask: (opt
       syncRepo: meta.syncRepo || DEFAULT_SYNC_REPO,
       syncTokenSaved: !!meta.syncToken,
       syncPasswordSaved: !!meta.syncPassword,
-      syncNow: () => runSync(true),
+      syncNow: () => (readonly ? Promise.resolve() : runSync(true)),
       saveSyncSettings,
       clearSyncSecrets,
     }),
-    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, holdingTab, selectedId, online, refreshMsg, refreshFailures, refreshing, importNote, meta, bgSync, catError, reminder, editPlan, replaceDoc, refresh, ask, markExported, updateMeta, syncNote, syncing, runSync, saveSyncSettings, clearSyncSecrets],
+    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, holdingTab, selectedId, online, refreshMsg, refreshFailures, refreshing, importNote, meta, bgSync, catError, reminder, readonly, editPlan, replaceDoc, refresh, ask, markExported, updateMeta, syncNote, syncing, runSync, saveSyncSettings, clearSyncSecrets],
   );
 
   return <PlanContext.Provider value={api}>{children}</PlanContext.Provider>;
