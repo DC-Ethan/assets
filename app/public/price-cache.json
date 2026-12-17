@@ -1,271 +1,271 @@
 {
   "app": "asset-plan-prices",
   "note": "Public market quotes only. No quantities, no account balances, no holdings.",
-  "fetchedAt": "2026-12-16T11:46:06.956Z",
+  "fetchedAt": "2026-12-17T05:57:21.892Z",
   "quotes": {
     "USD/CNY": {
-      "price": 6.707307,
+      "price": 6.711881,
       "source": "open.er-api.com",
-      "asOf": "Wed, 16 Dec 2026 00:02:31 +0000"
+      "asOf": "Thu, 17 Dec 2026 00:02:32 +0000"
     },
     "VOO": {
-      "price": 633.02,
+      "price": 639.83,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "SPY": {
-      "price": 688.57,
+      "price": 696.15,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "QQQ": {
-      "price": 626.53,
+      "price": 638.94,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "QQQM": {
-      "price": 257.95,
+      "price": 263.01,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "SGOV": {
-      "price": 100.57,
+      "price": 100.58,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "BIL": {
-      "price": 91.53,
+      "price": 91.54,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "IVV": {
-      "price": 688.94,
+      "price": 696.48,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "VTI": {
-      "price": 340.26,
+      "price": 343.82,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "VEA": {
-      "price": 64.44,
+      "price": 64.54,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "VWO": {
-      "price": 51.87,
+      "price": 52.6,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "IWM": {
-      "price": 256.57,
+      "price": 258.54,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "EFA": {
-      "price": 95.82,
+      "price": 95.67,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "EEM": {
-      "price": 54.79,
+      "price": 55.85,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "AGG": {
-      "price": 96.47,
+      "price": 96.19,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "BND": {
-      "price": 71.55,
+      "price": 71.38,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "TLT": {
-      "price": 82.33,
+      "price": 81.64,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "GLD": {
-      "price": 339.13,
+      "price": 335.09,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "VNQ": {
-      "price": 94.62,
+      "price": 94.84,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "SCHD": {
-      "price": 33.04,
+      "price": 33.17,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "VIG": {
-      "price": 233.02,
+      "price": 234.33,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "DIA": {
-      "price": 477.56,
+      "price": 479.43,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "IJH": {
-      "price": 68.8,
+      "price": 69.39,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "IJR": {
-      "price": 128.17,
+      "price": 129.33,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "VXUS": {
-      "price": 76.59,
+      "price": 76.91,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "BNDX": {
-      "price": 48.12,
+      "price": 48.05,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "AAPL": {
-      "price": 327.68,
+      "price": 326.57,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "MSFT": {
-      "price": 422.28,
+      "price": 422.29,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "NVDA": {
-      "price": 119.22,
+      "price": 123.28,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "GOOG": {
-      "price": 258.92,
+      "price": 261.96,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "GOOGL": {
-      "price": 262.57,
+      "price": 266,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "AMZN": {
-      "price": 250.87,
+      "price": 250.29,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "META": {
-      "price": 657.72,
+      "price": 677.91,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "TSLA": {
-      "price": 366.18,
+      "price": 363.56,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "BRK.B": {
-      "price": 554.25,
+      "price": 558.17,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "JPM": {
-      "price": 290.41,
+      "price": 292.01,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "V": {
-      "price": 417.06,
+      "price": 418.96,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "UNH": {
-      "price": 337.76,
+      "price": 338.88,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "XOM": {
-      "price": 146.63,
+      "price": 146.9,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "AVGO": {
-      "price": 349.95,
+      "price": 360.68,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "LLY": {
-      "price": 1347.48,
+      "price": 1331.11,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "MA": {
-      "price": 639.88,
+      "price": 642.64,
       "source": "gtimg",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "BTC": {
-      "price": 43883,
+      "price": 45035,
       "source": "coingecko",
       "currency": "USD",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     },
     "AU9999": {
-      "price": 795.9,
+      "price": 780,
       "source": "sge",
       "currency": "CNY",
       "unit": "g",
-      "asOf": "2026-12-16T11:46:06.956Z"
+      "asOf": "2026-12-17T05:57:21.892Z"
     }
   },
   "errors": []
