@@ -5,15 +5,16 @@ import { insuranceTotals, type InsuranceTotals } from "./domain/insurance.ts";
 import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.ts";
 import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transferHoldings, type AdjustInput, type TransferInput } from "./domain/ledger.ts";
 import { localDate } from "./domain/money.ts";
+import { applyDualSettlement, settlementAppeared, type SettlementQuote } from "./domain/dual.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { portfolioReturns, setYearStartTotal, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
 import { BackupError } from "./domain/io.ts";
 import type { AssetGroup, AssetSection, Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
-import { mergePriceResult, refreshPrices, withRefreshLock } from "./prices.ts";
+import { mergePriceResult, refreshPrices, withRefreshLock, type Quote } from "./prices.ts";
 import { idbGet, idbSet } from "./idb.ts";
-import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, saveSyncBackup } from "./storage.ts";
+import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, savePreDualSettleBackup, saveSyncBackup } from "./storage.ts";
 import { syncBooks, syncPromptCopy } from "./sync/engine.ts";
 import { DEFAULT_SYNC_REPO, assertRepoTarget, fetchEncryptedBook, putEncryptedBook } from "./sync/github.ts";
 
@@ -153,10 +154,13 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   metaRef.current = meta;
   askRef.current = ask;
 
-  const replaceDoc = useCallback((next: Doc) => {
+  const replaceDoc = useCallback((next: Doc, quotes: readonly SettlementQuote[] = [], spot: Quote | null = null) => {
     if (readonly) return;
-    docRef.current = next;
-    setDoc(next);
+    const plan = applyDualSettlement(next.plan, quotes, new Date(), spot);
+    if (settlementAppeared(next.plan, plan)) void savePreDualSettleBackup({ doc: next, savedAt: savedAtRef.current || Date.now() });
+    const settled = plan === next.plan ? next : { ...next, plan };
+    docRef.current = settled;
+    setDoc(settled);
   }, [readonly]);
 
   const editPlan = useCallback(
@@ -180,10 +184,10 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       const run = async () => {
         const result = await refreshPrices(docRef.current, { cacheUrl: metaRef.current.priceCacheUrl?.trim() || null });
         const merged = mergePriceResult(docRef.current, result.doc);
-        replaceDoc(merged);
+        replaceDoc(merged, result.dualFixes, result.bitcoin);
         setRefreshMsg(result.message);
         setRefreshFailures(result.failed);
-        await saveEnvelope(merged);
+        await saveEnvelope(docRef.current);
       };
       try {
         let locked = await withRefreshLock(run, (key) => idbGet(key), (key, value) => idbSet(key, value)).catch(async () => {
@@ -528,8 +532,15 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       setYearTotal: (total) => editPlan((plan) => setYearStartTotal(plan, new Date().getFullYear(), total)),
       removeHold: async (id) => {
         if (readonly) return;
-        const ok = await ask({ title: "删除这只持仓？", body: "只从这台设备上删除。这只持仓的变更记录会一起删除。", confirmLabel: "删除", danger: true });
-        if (ok === "confirm") editPlan((plan) => removeHolding(plan, id));
+        const hold = docRef.current.plan.holds.find((row) => row.id === id);
+        const linked = !!hold?.settledFrom || !!(hold?.section === "dual" && hold.dual?.settlement);
+        const ok = await ask({
+          title: "删除这只持仓？",
+          body: linked ? "这笔记双币已经结算。删除后，归档记录和归入稳定币或比特币的那一笔会一起去掉。" : "只从这台设备上删除。这只持仓的变更记录会一起删除。",
+          confirmLabel: "删除",
+          danger: true,
+        });
+        if (ok === "confirm") editPlan((plan) => removeHolding(plan, hold?.settledFrom || id));
       },
       ensureCat: (name, cur) => editPlan((plan) => ensureCategory(plan, name, cur)),
       patchCat: (id, patch) => {

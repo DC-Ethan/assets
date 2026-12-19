@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { parseDec } from "../domain/decimal.ts";
-import { money, qtyText, signedPct } from "../domain/money.ts";
+import { BLOCK_LABEL, dualView } from "../domain/dual.ts";
+import { curLabel, money, qtyText, signedPct } from "../domain/money.ts";
 import { assetReturn, nativeFigures, sectionLabel } from "../domain/returns.ts";
 import type { Hold } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
@@ -42,17 +43,24 @@ function RowFigures({ hold }: { hold: Hold }) {
 }
 
 function IncludeSwitch({ hold }: { hold: Hold }) {
-  const { patchHold, readonly } = usePlan();
-  const name = hold.ticker || hold.name || "这笔";
+  const { doc, patchHold, readonly } = usePlan();
+  const source = hold.settledFrom ? (doc.plan.holds.find((item) => item.id === hold.settledFrom) ?? hold) : hold;
+  const name = source.ticker || source.name || "这笔";
   return (
     <Toggle
       label={`${name}计入总资产`}
-      checked={hold.inc !== false}
+      checked={source.inc !== false}
       onChange={(checked) => {
-        if (!readonly) patchHold(hold.id, { inc: checked });
+        if (!readonly) patchHold(source.id, { inc: checked });
       }}
     />
   );
+}
+
+function amountText(raw: string, cur: Hold["cur"]): string {
+  if (!raw.trim() || !Number.isFinite(Number(raw))) return "—";
+  if (cur === "BTC") return `${qtyText(raw)} BTC`;
+  return money(Number(raw), cur);
 }
 
 function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price: boolean; rowToggle?: boolean }) {
@@ -80,7 +88,7 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
               <tr key={hold.id} className="cursor-pointer border-t border-line hover:bg-paper" onClick={() => openAsset(hold.id)}>
                 <th className="px-3 py-3 text-left font-medium" scope="row">
                   <span className="block truncate">{hold.ticker || hold.name || "未命名"}</span>
-                  <span className="block truncate text-xs font-normal text-muted">{hold.name && hold.ticker ? hold.name : sectionLabel(hold.section ?? "other")}{hold.priceError ? ` · ${hold.priceError}` : ""}</span>
+                  <span className="block truncate text-xs font-normal text-muted">{hold.settledFrom ? "双币结算 · " : ""}{hold.name && hold.ticker ? hold.name : sectionLabel(hold.section ?? "other")}{hold.priceError ? ` · ${hold.priceError}` : ""}</span>
                 </th>
                 <td className="px-2 py-3 text-right tabular">{shown(qtyText(hold.qty), maskMoney)}</td>
                 <td className="px-2 py-3 text-right tabular">{shown(costText(hold), maskMoney)}</td>
@@ -105,7 +113,7 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
               <div className="flex items-start justify-between gap-3">
                 <button type="button" className="min-w-0 flex-1 text-left" onClick={() => openAsset(hold.id)}>
                   <span className="block font-medium">{hold.ticker || hold.name || "未命名"}</span>
-                  <span className="mt-1 block text-xs text-muted">{qtyLabel} {shown(qtyText(hold.qty), maskMoney)} · 成本 {shown(costText(hold), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</span>
+                  <span className="mt-1 block text-xs text-muted">{hold.settledFrom ? "双币结算 · " : ""}{qtyLabel} {shown(qtyText(hold.qty), maskMoney)} · 成本 {shown(costText(hold), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</span>
                 </button>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="tabular text-sm">{shown(native.market == null ? "—" : money(native.market, hold.cur), maskMoney)}</span>
@@ -141,39 +149,58 @@ export function UsPage() {
   );
 }
 
-function DualList({ holds }: { holds: Hold[] }) {
+function classifiedText(hold: Hold): string {
+  const settlement = hold.dual?.settlement;
+  if (!settlement) {
+    const view = dualView(hold);
+    if (view.phase === "blocked") return view.reasons.map((reason) => BLOCK_LABEL[reason]).join("、");
+    return "—";
+  }
+  const where = settlement.section === "btc" ? "比特币" : "稳定币";
+  const amount = settlement.cur === "BTC" ? `${qtyText(settlement.qty)} BTC` : money(Number(settlement.qty), settlement.cur);
+  return `${settlement.exercised ? "行权" : "未行权"} → ${where} ${amount}`;
+}
+
+function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
   const { openAsset, maskMoney } = usePlan();
-  if (holds.length === 0) return <p className="card px-4 py-6 text-sm leading-6 text-muted">还没有双币。添加后可以手填行权价、行权日、年化和实际收益率。</p>;
+  if (holds.length === 0) return <p className="card px-4 py-6 text-sm leading-6 text-muted">{empty}</p>;
   return (
     <>
       <div className="card hidden overflow-x-auto lg:block">
-        <table className="w-full min-w-[860px] text-sm">
+        <table className="w-full min-w-[980px] text-sm">
           <thead className="bg-paper text-left text-xs text-muted">
             <tr>
               <th className="px-3 py-3 font-medium">名称 / 标的</th>
+              <th className="px-2 py-3 font-medium">币种</th>
               <th className="px-2 py-3 text-right font-medium">本金</th>
               <th className="px-2 py-3 font-medium">平台</th>
               <th className="px-2 py-3 text-right font-medium">行权价</th>
               <th className="px-2 py-3 font-medium">行权日</th>
               <th className="px-2 py-3 text-right font-medium">年化</th>
               <th className="px-2 py-3 text-right font-medium">实际收益率</th>
+              <th className="px-2 py-3 font-medium">结算</th>
             </tr>
           </thead>
           <tbody>
-            {holds.map((hold) => (
-              <tr key={hold.id} className="cursor-pointer border-t border-line hover:bg-paper" onClick={() => openAsset(hold.id)}>
-                <th className="px-3 py-3 text-left font-medium" scope="row">
-                  <span className="block truncate">{hold.name || "未命名"}</span>
-                  <span className="block truncate text-xs font-normal text-muted">{hold.dual?.underlying || "未填标的"}{hold.costPx?.trim() || hold.costBasis?.trim() ? ` · 成本 ${shown(costText(hold), maskMoney)}` : ""}</span>
-                </th>
-                <td className="px-2 py-3 text-right tabular">{shown(hold.qty.trim() ? money(Number(hold.qty), hold.cur) : "—", maskMoney)}</td>
-                <td className="truncate px-2 py-3">{hold.dual?.platform || "—"}</td>
-                <td className="px-2 py-3 text-right tabular">{hold.dual?.strike || "—"}</td>
-                <td className="px-2 py-3 tabular">{hold.dual?.expiry || "—"}</td>
-                <td className="px-2 py-3 text-right tabular">{hold.dual?.apr ? `${hold.dual.apr}%` : "—"}</td>
-                <td className="px-2 py-3 text-right tabular">{hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</td>
-              </tr>
-            ))}
+            {holds.map((hold) => {
+              const view = dualView(hold);
+              return (
+                <tr key={hold.id} className="cursor-pointer border-t border-line hover:bg-paper" onClick={() => openAsset(hold.id)}>
+                  <th className="px-3 py-3 text-left font-medium" scope="row">
+                    <span className="block truncate">{hold.name || "未命名"}</span>
+                    <span className="block truncate text-xs font-normal text-muted">{hold.dual?.underlying || "未填标的"}{view.settlement ? ` · 16:00 ${view.settlement.price}` : ""}</span>
+                  </th>
+                  <td className="px-2 py-3">{curLabel(hold.cur)}</td>
+                  <td className="px-2 py-3 text-right tabular">{shown(amountText(hold.qty, hold.cur), maskMoney)}</td>
+                  <td className="truncate px-2 py-3">{hold.dual?.platform || "—"}</td>
+                  <td className="px-2 py-3 text-right tabular">{hold.dual?.strike || "—"}</td>
+                  <td className="px-2 py-3 tabular">{hold.dual?.expiry || "—"}</td>
+                  <td className="px-2 py-3 text-right tabular">{hold.dual?.apr ? `${hold.dual.apr}%` : "—"}</td>
+                  <td className="px-2 py-3 text-right tabular">{hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</td>
+                  <td className="px-2 py-3">{classifiedText(hold)}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -183,11 +210,12 @@ function DualList({ holds }: { holds: Hold[] }) {
             <button type="button" className="card w-full px-4 py-4 text-left" onClick={() => openAsset(hold.id)}>
               <div className="flex items-baseline justify-between gap-3">
                 <span className="font-medium">{hold.name || hold.dual?.underlying || "未命名"}</span>
-                <span className="tabular text-sm">{shown(hold.qty.trim() ? money(Number(hold.qty), hold.cur) : "—", maskMoney)}</span>
+                <span className="tabular text-sm">{shown(amountText(hold.qty, hold.cur), maskMoney)}</span>
               </div>
-              <p className="mt-1 text-xs text-muted">标的 {hold.dual?.underlying || "—"} · 平台 {hold.dual?.platform || "—"}{hold.costPx?.trim() || hold.costBasis?.trim() ? ` · 成本 ${shown(costText(hold), maskMoney)}` : ""}</p>
+              <p className="mt-1 text-xs text-muted">{curLabel(hold.cur)} · 标的 {hold.dual?.underlying || "—"} · 平台 {hold.dual?.platform || "—"}</p>
               <p className="mt-1 text-sm tabular">行权价 {hold.dual?.strike || "—"} · {hold.dual?.expiry || "未填日期"}</p>
               <p className="mt-1 text-sm tabular">年化 {hold.dual?.apr ? `${hold.dual.apr}%` : "—"} · 实际收益率 {hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</p>
+              <p className="mt-1 text-sm">{classifiedText(hold)}</p>
             </button>
           </li>
         ))}
@@ -200,11 +228,14 @@ export function CryptoPage() {
   const { doc, addPosition, readonly } = usePlan();
   const [tab, setTab] = useState<"btc" | "dual" | "stable">("btc");
   const holds = doc.plan.holds.filter((hold) => hold.section === tab);
+  const openDuals = holds.filter((hold) => dualView(hold).phase === "open");
+  const blockedDuals = holds.filter((hold) => dualView(hold).phase === "blocked");
+  const archivedDuals = holds.filter((hold) => dualView(hold).phase === "settled");
   return (
     <section className="grid gap-4">
       <div>
         <h2 className="text-base font-medium">加密资产</h2>
-        <p className="mt-1 text-sm leading-6 text-muted">比特币跟公开行情。双币和稳定币理财手工填写，调仓仍会写入变更记录。</p>
+        <p className="mt-1 text-sm leading-6 text-muted">比特币跟公开行情。双币持有期间用手填收益率。到期日香港时间 16:00 后才按那一刻的比特币价格判断行权，并归入稳定币或比特币。调仓和记录都还在。</p>
       </div>
       <GroupCount group="crypto" label="加密" />
       <div role="tablist" aria-label="加密分类" className="flex gap-2">
@@ -220,7 +251,28 @@ export function CryptoPage() {
         </div>
       )}
       <SectionCount section={tab} label={tab === "btc" ? "比特币" : tab === "dual" ? "双币" : "稳定币"} />
-      {tab === "dual" ? <DualList holds={holds} /> : <AssetTable holds={holds} price={tab === "btc"} />}
+      {tab === "dual" ? (
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <h3 className="text-sm font-medium">进行中</h3>
+            <DualList holds={openDuals} empty="进行中的双币是空的。未到期的记在这里。" />
+          </div>
+          {blockedDuals.length > 0 ? (
+            <div className="grid gap-2">
+              <h3 className="text-sm font-medium">待结算</h3>
+              <p className="text-xs leading-5 text-muted">已经过了行权日 16:00，但还缺实际收益率或 16:00 价格。这些仍算在双币里，不会猜一个数归到稳定币或比特币。</p>
+              <DualList holds={blockedDuals} empty="" />
+            </div>
+          ) : null}
+          <div className="grid gap-2">
+            <h3 className="text-sm font-medium">归档</h3>
+            <p className="text-xs leading-5 text-muted">结算过的双币留在这里查看，不再计入进行中的双币。金额在归入的稳定币或比特币里。</p>
+            <DualList holds={archivedDuals} empty="还没有归档的双币。" />
+          </div>
+        </div>
+      ) : (
+        <AssetTable holds={holds} price={tab === "btc"} />
+      )}
     </section>
   );
 }

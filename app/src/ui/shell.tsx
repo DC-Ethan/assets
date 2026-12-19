@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { encodeShare, loadShare, shareHref } from "../domain/share.ts";
-import { bookNeedsRefresh } from "../prices.ts";
+import { bookNeedsRefresh, priceIsStale } from "../prices.ts";
 import type { Cur, Doc } from "../domain/types.ts";
 import { PlanProvider, usePlan, type AskOptions, type ViewId } from "../plan-context.tsx";
 import { subscribeUpdate } from "../pwa.ts";
@@ -218,7 +218,7 @@ function Shell() {
           {online ? null : <p className="mb-3 rounded-2xl bg-gold/10 px-3 py-2 text-sm leading-6">当前离线。可以查看和修改，价格要联网后才能更新。</p>}
           {!readonly && online && stale ? (
             <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-gold/10 px-3 py-2">
-              <p className="text-sm leading-6">{doc.plan.lastFetchAt ? "距离上次成功更新已超过 8 小时。" : "还没有成功更新过自动价格。"}</p>
+              <p className="text-sm leading-6">{!doc.plan.lastFetchAt ? "还没有成功更新过自动价格。" : priceIsStale(doc.plan.lastFetchAt) ? "距离上次成功更新已超过 8 小时。" : "有到期双币还缺行权日 16:00 的比特币价格。"}</p>
               <Button size="sm" disabled={refreshing} onClick={() => void refresh(true)}>现在更新价格</Button>
             </div>
           ) : null}

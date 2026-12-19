@@ -1,4 +1,5 @@
 import { countsInTotal } from "./count.ts";
+import { isDue, isSettledDual } from "./dual.ts";
 import { anniversary, formatInsuranceTotals, quotePolicy } from "./insurance.ts";
 import { cents, filled, fx, num, rateOf } from "./money.ts";
 import { assetReturn } from "./returns.ts";
@@ -108,7 +109,7 @@ export function overviewCards(plan: Plan, today = new Date()): OverviewCards {
     .filter((hold) => hold.section === "dual" && hold.dual)
     .flatMap((hold) => {
       const when = parseDay(hold.dual?.expiry ?? "");
-      if (!when || when < start || when > end) return [];
+      if (!when || when < start || when > end || isSettledDual(hold) || isDue(hold.dual?.expiry ?? "", today)) return [];
       return [{ id: hold.id, label: hold.dual?.underlying || hold.name || "未命名", expiry: hold.dual?.expiry ?? "" }];
     });
   const stableRisks = plan.holds

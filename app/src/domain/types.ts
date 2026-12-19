@@ -10,11 +10,15 @@ export const IDB_BACKUP_KEY = "backup-pre-v3";
 /** Local book from immediately before the latest sync overwrite. Never uploaded. */
 export const STORAGE_SYNC_BACKUP_KEY = "asset-plan.backup.pre-sync";
 export const IDB_SYNC_BACKUP_KEY = "backup-pre-sync";
+/** Local book from immediately before the first dual-currency settlement. Never uploaded. */
+export const STORAGE_DUAL_BACKUP_KEY = "asset-plan.backup.pre-dual-settle";
+export const IDB_DUAL_BACKUP_KEY = "backup-pre-dual-settle";
 export const IDB_NAME = "asset-plan";
 export const IDB_STORE = "kv";
 export const IDB_VERSION = 1;
 
-export type Cur = "USD" | "CNY";
+/** Book currency. `BTC` is only the principal currency of a dual done in bitcoin. */
+export type Cur = "USD" | "CNY" | "BTC";
 export type PriceMode = "manual" | "auto";
 export type PriceSource = "equity" | "bitcoin" | "gold-cny-g";
 export type TargetMode = "amt" | "pct";
@@ -83,6 +87,42 @@ export const LEDGER_FIELDS = [
   "origin",
 ] as const;
 
+/**
+ * Bitcoin price used only to settle a dual at 16:00 Hong Kong time on the expiry date.
+ * Not a holding-period mark. Empty until a quote or a hand entry.
+ */
+export interface DualFix {
+  /** `YYYY-MM-DDTHH:mm:ss+08:00` — 16:00 on the expiry date. */
+  at: string;
+  /** BTC-USD at that minute, decimal string. */
+  price: string;
+  /** Where `price` came from. `手填` is kept and not replaced by a later quote. */
+  via: string;
+}
+
+/**
+ * Completed settlement. The proceeds live on a separate holding (`holdingId`).
+ * The dual itself stays as the archive and is left out of totals.
+ */
+export interface DualSettlement {
+  at: string;
+  price: string;
+  via: string;
+  exercised: boolean;
+  section: "btc" | "stable";
+  /** Unit of `qty`. `BTC` is a bitcoin quantity; USD and CNY are fiat amounts. */
+  cur: "USD" | "CNY" | "BTC";
+  /** Full classified amount: principal plus profit, in `cur`. */
+  qty: string;
+  /** Principal portion. For a bitcoin proceeds row this equals the bitcoin principal. */
+  principal: string;
+  /** Profit portion in the same unit as `principal`. */
+  profit: string;
+  /** Cost written onto the proceeds row. Empty when a USD cost would have to be invented. */
+  costBasis: string;
+  holdingId: string;
+}
+
 /** 双币理财. Principal is also stored on the holding qty so the ledger can adjust it. */
 export interface DualTerms {
   /** Empty until the user chooses. Migration does not invent 低买 or 高卖. */
@@ -104,6 +144,10 @@ export interface DualTerms {
   platform: string;
   /** Latest public price of the underlying, same unit as `strike`. Empty until a quote or a manual fill. Not a holding quantity. */
   spot: string;
+  /** 16:00 quote, or a price the user typed because the quote was missing. */
+  fix?: DualFix;
+  /** Set only after a completed settlement. Absent while the dual is still open or blocked. */
+  settlement?: DualSettlement;
 }
 
 /** 稳定币理财. Principal is also stored on the holding qty. */
@@ -163,6 +207,8 @@ export interface Hold {
   legacyPremium?: boolean;
   dual?: DualTerms;
   stable?: StableTerms;
+  /** Set on the stablecoin or bitcoin row created when a dual settles. */
+  settledFrom?: string;
   extra?: Record<string, unknown>;
 }
 

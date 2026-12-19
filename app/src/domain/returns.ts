@@ -1,3 +1,4 @@
+import { bookBtcUsd, btcParts, isSettledDual } from "./dual.ts";
 import { formatDec, mulDec, parseDec } from "./decimal.ts";
 import { cents, daysThisYear, filled, fx, num, rateOf } from "./money.ts";
 import type { Cur, Hold, Plan, Section, SnapshotItem, YearSnapshot } from "./types.ts";
@@ -12,9 +13,12 @@ import type { Cur, Hold, Plan, Section, SnapshotItem, YearSnapshot } from "./typ
  * - 美股、比特币、现金、其他：数量 × 现价。现价空着则该项未完成，不按 0。
  * - 美股收益 = 市值 − 成本 + 累计股息（税后）。股息留空按 0。
  * - 稳定币：本金 + 已填写的实际收益。没填实际收益时，市值等于本金。
- * - 双币全部手填，不看方向，也不用标的现价。
- *   实际收益额 = 本金 × 实际收益率，按分四舍五入。市值 = 本金 + 实际收益额。
- *   实际收益率留空时收益额按 0，市值等于本金。方向只是可选备注。
+ * - 进行中的双币全部手填，不看方向，也不用标的现价。
+ *   实际收益额 = 本金 × 实际收益率。法币按分四舍五入，比特币本金保留 8 位小数。
+ *   市值 = 本金 + 实际收益额。实际收益率留空时收益额按 0，市值等于本金。
+ * - 双币到期后按行权日香港时间 16:00 的比特币价格结算并归档。
+ *   归档记录不再计入市值；本金加收益只记在归入的稳定币或比特币那一笔上。
+ *   缺实际收益率或 16:00 价格时不结算，进行中的口径保持不变。
  * - 港险保单不进市值。标成旧项的「港险已缴保费」在用户确认保留之前也不计入。
  *
  * 成本
@@ -29,7 +33,6 @@ import type { Cur, Hold, Plan, Section, SnapshotItem, YearSnapshot } from "./typ
  * - 总收益率 = 总收益额 / 成本。成本 ≤ 0 不算。
  * - 当年收益额（内部）= 当前（市值 − 成本）− 年初（市值 − 成本）。没有今年 1 月 1 日的快照时留空，不用打开当天的数冒充年初。
  * - 当年年化收益金额 = 当年收益额 ÷ 今年已过天数 × 365。今年已过天数含今天，1 月 1 日按 1 天。
- *   这是按方向市值算出来的，可能行权的低买会是亏损。
  *   双币、稳定币另有「名义年化」= 本金 × 年化率，只标在该项上，不加进总览合计。
  * - 当年收益率 = 当年收益额 / 年初市值。年初市值为 0 时，分母改为今年新增成本。分母仍为 0 则留空。
  * - 也可以只填一个年初总资产（显示币种）。逐项市值都空着时，合计用这个总额；一旦某项填了市值，就按逐项算，不再把总额叠上去。
@@ -79,7 +82,12 @@ export function principalOf(hold: Hold): string {
 /** Actual profit already entered by hand. Null when the field is blank (unknown, not zero). */
 export function statedProfit(hold: Hold): number | null {
   if (hold.section === "dual" && hold.dual) {
+    if (isSettledDual(hold)) return null;
     if (!filled(hold.dual.actual)) return 0;
+    if (hold.cur === "BTC") {
+      const parts = btcParts(principalOf(hold), hold.dual.actual);
+      return parts ? Number(formatDec(parts.profit)) : null;
+    }
     const principal = num(principalOf(hold));
     return cents((principal * num(hold.dual.actual)) / 100);
   }
@@ -92,8 +100,15 @@ export function statedProfit(hold: Hold): number | null {
 
 /** 实际收益额 = 本金 × 实际收益率，市值 = 本金 + 实际收益额。收益率是百分数，10 表示 10%。 */
 export function dualValue(hold: Hold): { principal: number; profit: number; market: number } | null {
-  if (hold.section !== "dual") return null;
+  if (hold.section !== "dual" || isSettledDual(hold)) return null;
   if (!filled(principalOf(hold))) return null;
+  if (hold.cur === "BTC") {
+    const parts = btcParts(principalOf(hold), hold.dual?.actual ?? "");
+    if (!parts) return null;
+    const principal = Number(formatDec(parts.principal));
+    const profit = filled(hold.dual?.actual) ? Number(formatDec(parts.profit)) : 0;
+    return { principal, profit, market: Number(formatDec(parts.total)) };
+  }
   const principal = cents(num(principalOf(hold)));
   const profit = statedProfit(hold) ?? 0;
   return { principal, profit, market: cents(principal + profit) };
@@ -193,9 +208,9 @@ export function annualizedReturn(rate: number | null, holdingDays: number | null
   return (1 + rate) ** (365 / holdingDays) - 1;
 }
 
-function toDisp(amount: number | null, cur: Cur, disp: Cur, rate: number | null): number | null {
+function toDisp(amount: number | null, cur: Cur, disp: Cur, rate: number | null, btcUsd: number | null): number | null {
   if (amount == null) return null;
-  const converted = fx(amount, cur, disp, rate);
+  const converted = fx(amount, cur, disp, rate, btcUsd);
   return converted == null ? null : cents(converted);
 }
 
@@ -208,6 +223,7 @@ export function hasJan1Snapshot(plan: Plan, now = new Date()): boolean {
 
 export function assetReturn(plan: Plan, hold: Hold, now = new Date()): AssetReturn {
   const fxRate = rateOf(plan.rate);
+  const btcUsd = bookBtcUsd(plan.holds);
   const figures = nativeFigures(hold);
   const pending = hold.inc !== false && figures.market == null && (hold.name.trim() !== "" || hold.qty.trim() !== "" || filled(hold.px) || hold.section === "dual");
   const year = now.getFullYear();
@@ -220,14 +236,14 @@ export function assetReturn(plan: Plan, hold: Hold, now = new Date()): AssetRetu
     if (startMarket == null || startCost == null) ytdNative = null;
     else ytdNative = cents(figures.pnl - (startMarket - startCost));
   }
-  const startMarketDisp = toDisp(startMarket, hold.cur, plan.disp, fxRate);
-  const ytd = toDisp(ytdNative, hold.cur, plan.disp, fxRate);
+  const startMarketDisp = toDisp(startMarket, hold.cur, plan.disp, fxRate, btcUsd);
+  const ytd = toDisp(ytdNative, hold.cur, plan.disp, fxRate, btcUsd);
   let ytdRate: number | null = null;
   if (ytd != null) {
     if (startMarketDisp != null && startMarketDisp > 0) ytdRate = ytd / startMarketDisp;
     else {
       const added = figures.cost != null && startCost != null ? figures.cost - startCost : figures.cost;
-      const addedDisp = toDisp(added, hold.cur, plan.disp, fxRate);
+      const addedDisp = toDisp(added, hold.cur, plan.disp, fxRate, btcUsd);
       ytdRate = addedDisp != null && addedDisp > 0 ? ytd / addedDisp : null;
     }
   }
@@ -237,19 +253,20 @@ export function assetReturn(plan: Plan, hold: Hold, now = new Date()): AssetRetu
   const nominalNative = nominalAnnualNative(hold);
   return {
     id: hold.id,
-    pnl: toDisp(figures.pnl, hold.cur, plan.disp, fxRate),
+    pnl: toDisp(figures.pnl, hold.cur, plan.disp, fxRate, btcUsd),
     rate: figures.rate,
     ytd: lumpOnly ? null : ytd,
     ytdRate: lumpOnly ? null : ytdRate,
     yearAnnual,
-    nominalAnnual: nominalNative == null ? null : toDisp(nominalNative, hold.cur, plan.disp, fxRate),
-    market: toDisp(figures.market, hold.cur, plan.disp, fxRate),
-    cost: toDisp(figures.cost, hold.cur, plan.disp, fxRate),
+    nominalAnnual: nominalNative == null ? null : toDisp(nominalNative, hold.cur, plan.disp, fxRate, btcUsd),
+    market: toDisp(figures.market, hold.cur, plan.disp, fxRate, btcUsd),
+    cost: toDisp(figures.cost, hold.cur, plan.disp, fxRate, btcUsd),
     pending,
   };
 }
 
 function included(hold: Hold): boolean {
+  if (isSettledDual(hold)) return false;
   return hold.inc !== false && (hold.name.trim() !== "" || hold.qty.trim() !== "" || filled(hold.px) || filled(hold.costBasis) || filled(hold.costPx));
 }
 
@@ -267,6 +284,7 @@ export function portfolioReturns(plan: Plan, now = new Date()): ReturnReport {
   const year = now.getFullYear();
   const snapshot = hasJan1Snapshot(plan, now) ? snapshotOf(plan, year) : undefined;
   const fxRate = rateOf(plan.rate);
+  const btcUsd = bookBtcUsd(plan.holds);
   for (const hold of plan.holds.filter(included)) {
     const row = assets.find((item) => item.id === hold.id)!;
     if (row.pnl != null && row.cost != null) {
@@ -283,12 +301,12 @@ export function portfolioReturns(plan: Plan, now = new Date()): ReturnReport {
       ytdRows += 1;
       const item = itemOf(snapshot, hold.id);
       const startNative = item && filled(item.nativeValue) ? cents(num(item.nativeValue)) : item ? null : 0;
-      const start = toDisp(startNative, hold.cur, plan.disp, fxRate);
+      const start = toDisp(startNative, hold.cur, plan.disp, fxRate, btcUsd);
       if (start != null) startMarket = cents(startMarket + start);
       const startCostNative = item && filled(item.costBasis) ? cents(num(item.costBasis)) : item ? null : 0;
       const costNow = nativeCost(hold);
       if (costNow != null && startCostNative != null) {
-        const added = toDisp(Math.max(0, costNow - startCostNative), hold.cur, plan.disp, fxRate);
+        const added = toDisp(Math.max(0, costNow - startCostNative), hold.cur, plan.disp, fxRate, btcUsd);
         if (added != null) addedCost = cents(addedCost + added);
       }
     }

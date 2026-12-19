@@ -1,10 +1,11 @@
 import { money, num } from "../domain/money.ts";
+import type { Cur } from "../domain/types.ts";
 import { HORIZONS, project } from "../domain/summary.ts";
 import { usePlan } from "../plan-context.tsx";
 import { CategoryEditor } from "./holdings.tsx";
 import { Field, Segmented, TextInput } from "./bits.tsx";
 
-function actionText(action: string, amount: number | null, cur: "USD" | "CNY"): string {
+function actionText(action: string, amount: number | null, cur: Cur): string {
   const shown = money(amount ?? 0, cur);
   const table: Record<string, string> = {
     aligned: "已接近目标",
