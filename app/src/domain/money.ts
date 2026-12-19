@@ -21,15 +21,33 @@ export function rateOf(raw: string): number | null {
   return n > 0 ? n : null;
 }
 
-/** Convert an amount between USD and CNY. Null when the rate is missing. */
-export function fx(amount: number, from: Cur, to: Cur, rate: number | null): number | null {
+/**
+ * Convert an amount between USD, CNY, and a bitcoin quantity.
+ * `btcUsd` is the USD price of one bitcoin. It is not used for USD ↔ CNY.
+ * A missing rate or bitcoin price returns null instead of a guessed number.
+ */
+export function fx(amount: number, from: Cur, to: Cur, rate: number | null, btcUsd: number | null = null): number | null {
   if (!Number.isFinite(amount)) return null;
   if (from === to) return amount;
+  const toUsd = (cur: Cur, value: number): number | null => {
+    if (cur === "USD") return value;
+    if (cur === "BTC") return btcUsd != null && Number.isFinite(btcUsd) && btcUsd > 0 ? value * btcUsd : null;
+    if (rate == null || !Number.isFinite(rate) || rate <= 0) return null;
+    return value / rate;
+  };
+  const usd = toUsd(from, amount);
+  if (usd == null) return null;
+  if (to === "USD") return usd;
+  if (to === "BTC") return btcUsd != null && Number.isFinite(btcUsd) && btcUsd > 0 ? usd / btcUsd : null;
   if (rate == null || !Number.isFinite(rate) || rate <= 0) return null;
-  return from === "USD" && to === "CNY" ? amount * rate : amount / rate;
+  return usd * rate;
 }
 
 export function money(amount: number, cur: Cur): string {
+  if (cur === "BTC") {
+    const text = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 8 }).format(amount);
+    return `${text} BTC`;
+  }
   return new Intl.NumberFormat("zh-CN", {
     style: "currency",
     currency: cur,
@@ -97,6 +115,7 @@ export function otherCur(cur: Cur): Cur {
 }
 
 export function curLabel(cur: Cur): string {
+  if (cur === "BTC") return "比特币";
   return cur === "USD" ? "美元" : "人民币";
 }
 

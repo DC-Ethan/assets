@@ -1,4 +1,5 @@
-import { EQUITY_LIVE_MS, LISTED_CACHE_MS, priceIsStale, trimPrice, trimRate } from "./domain/money.ts";
+import { isDue, needsSettlementQuote, settlementInstant, settlementStamp, type SettlementQuote } from "./domain/dual.ts";
+import { cents, EQUITY_LIVE_MS, LISTED_CACHE_MS, priceIsStale, trimPrice, trimRate } from "./domain/money.ts";
 import type { Doc, Hold, Plan } from "./domain/types.ts";
 import { canonicalTicker, isListedEquity } from "./domain/universe.ts";
 
@@ -10,6 +11,8 @@ const CNBC = "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/
 const GTIMG = "https://qt.gtimg.cn/q=";
 const COINGECKO = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd";
 const COINBASE = "https://api.coinbase.com/v2/prices/BTC-USD/spot";
+const COINBASE_CANDLE = "https://api.exchange.coinbase.com/products/BTC-USD/candles";
+const BITSTAMP_OHLC = "https://www.bitstamp.net/api/v2/ohlc/btcusd/";
 const ERAPI = "https://open.er-api.com/v6/latest/USD";
 const FRANKFURTER = "https://api.frankfurter.app/latest?from=USD&to=CNY";
 const GOLD_API = "https://api.gold-api.com/price/XAU";
@@ -310,6 +313,61 @@ export interface RefreshOutcome {
   updated: string[];
   failed: { name: string; message: string }[];
   message: string;
+  /** 16:00 Hong Kong prints for due duals that do not already have one. Never a live spot. */
+  dualFixes: SettlementQuote[];
+  /** Live bitcoin quote from this refresh, used only to price bitcoin rows. */
+  bitcoin: Quote | null;
+}
+
+/**
+ * Open of the 1-minute candle that starts at `startSec`.
+ * Coinbase rows are `[time, low, high, open, close, volume]`. A nearby minute is not used.
+ */
+export function parseCoinbaseMinuteOpen(payload: unknown, startSec: number): number | null {
+  if (!Array.isArray(payload)) return null;
+  for (const row of payload) {
+    if (!Array.isArray(row) || row.length < 4) continue;
+    if (Number(row[0]) !== startSec) continue;
+    const open = Number(row[3]);
+    if (Number.isFinite(open) && open > 0) return open;
+  }
+  return null;
+}
+
+/** Bitstamp OHLC `open` at the exact unix second. A nearby minute is not used. */
+export function parseBitstampMinuteOpen(payload: unknown, startSec: number): number | null {
+  const list = (payload as { data?: { ohlc?: unknown } } | null)?.data?.ohlc;
+  if (!Array.isArray(list)) return null;
+  for (const row of list) {
+    if (!row || typeof row !== "object") continue;
+    const stamp = Number((row as { timestamp?: unknown }).timestamp);
+    if (stamp !== startSec) continue;
+    const open = Number((row as { open?: unknown }).open);
+    if (Number.isFinite(open) && open > 0) return open;
+  }
+  return null;
+}
+
+async function fetchSettlementFix(fetchImpl: FetchImpl, expiry: string, now: number): Promise<SettlementQuote | null> {
+  const stamp = settlementStamp(expiry);
+  const ms = settlementInstant(expiry);
+  if (!stamp || ms == null || now < ms) return null;
+  const start = Math.floor(ms / 1000);
+  try {
+    const payload = await getJson(fetchImpl, `${COINBASE_CANDLE}?granularity=60&start=${start}&end=${start + 60}`);
+    const open = parseCoinbaseMinuteOpen(payload, start);
+    if (open) return { expiry, at: stamp, price: cents(open).toFixed(2), via: "Coinbase Exchange BTC-USD 1 分钟开盘" };
+  } catch {
+    /* try the other public print */
+  }
+  try {
+    const payload = await getJson(fetchImpl, `${BITSTAMP_OHLC}?step=60&limit=5&start=${start}`);
+    const open = parseBitstampMinuteOpen(payload, start);
+    if (open) return { expiry, at: stamp, price: cents(open).toFixed(2), via: "Bitstamp BTC/USD 1 分钟开盘" };
+  } catch {
+    /* leave the dual unsettled */
+  }
+  return null;
 }
 
 export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now?: number; cacheUrl?: string | null } = {}): Promise<RefreshOutcome> {
@@ -371,7 +429,8 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
 
   let bitcoin: Quote | null = null;
   let bitcoinError = "";
-  if (autos.some((hold) => hold.priceSource === "bitcoin")) {
+  const dueDual = plan.holds.some((hold) => hold.section === "dual" && isDue(hold.dual?.expiry ?? "", new Date(now)));
+  if (autos.some((hold) => hold.priceSource === "bitcoin") || dueDual) {
     try {
       bitcoin = await fetchBitcoin(fetchImpl);
     } catch (error) {
@@ -428,6 +487,17 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
     }
   }
 
+  const dualFixes: SettlementQuote[] = [];
+  const seenExpiry = new Set<string>();
+  for (const hold of plan.holds) {
+    if (!needsSettlementQuote(hold, new Date(now))) continue;
+    const expiry = hold.dual?.expiry?.trim() ?? "";
+    if (!expiry || seenExpiry.has(expiry)) continue;
+    seenExpiry.add(expiry);
+    const fix = await fetchSettlementFix(fetchImpl, expiry, now);
+    if (fix) dualFixes.push(fix);
+  }
+
   plan.lastAttemptAt = new Date(now).toISOString();
   if (any) plan.lastFetchAt = new Date(now).toISOString();
   const parts: string[] = [];
@@ -439,7 +509,7 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
   if (message) {
     if (failed.length && !any) message = "没有拿到新价格，已保留原来的数字";
   } else message = autos.length === 0 && plan.rateAuto === false ? "没有需要自动更新的价格" : "没有拿到新价格，已保留原来的数字";
-  return { doc: { ...doc, plan }, updated, failed, message };
+  return { doc: { ...doc, plan }, updated, failed, message, dualFixes, bitcoin };
 }
 
 /** Copy freshly fetched prices onto the latest document without dropping edits made meanwhile. */
@@ -469,6 +539,7 @@ export function mergePriceResult(current: Doc, refreshed: Doc): Doc {
 
 export function bookNeedsRefresh(plan: Plan, now = Date.now()): boolean {
   if (priceIsStale(plan.lastFetchAt, now)) return true;
+  if (plan.holds.some((hold) => needsSettlementQuote(hold, new Date(now)))) return true;
   return plan.holds.some((hold) => {
     if (hold.priceMode !== "auto" || hold.priceSource !== "equity") return false;
     const ticker = canonicalTicker(normalizeTicker(hold.ticker));

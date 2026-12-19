@@ -49,3 +49,14 @@ export function divDec(a: bigint, b: bigint): bigint | null {
 export function cmpDec(a: bigint, b: bigint): number {
   return a === b ? 0 : a > b ? 1 : -1;
 }
+
+/** Round a fixed-scale integer to `places` decimal places, half away from zero. */
+export function roundDec(value: bigint, places: number): bigint {
+  if (places >= SCALE) return value;
+  const drop = SCALE - places;
+  const unit = 10n ** BigInt(drop);
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
+  const rounded = ((abs + unit / 2n) / unit) * unit;
+  return neg ? -rounded : rounded;
+}

@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { roundDec } from "../app/src/domain/decimal.ts";
+import { applyDualSettlement, btcParts, dualView, isDue, settlementAppeared, settlementStamp, willExercise } from "../app/src/domain/dual.ts";
+import { parseDec } from "../app/src/domain/decimal.ts";
+import { dualValue, nativeMarket } from "../app/src/domain/returns.ts";
+import { summarize } from "../app/src/domain/summary.ts";
+import type { Cur, DualTerms, Hold, Plan } from "../app/src/domain/types.ts";
+import { parseBitstampMinuteOpen, parseCoinbaseMinuteOpen, refreshPrices } from "../app/src/prices.ts";
+import type { Doc } from "../app/src/domain/types.ts";
+
+const NOW = new Date("2026-06-01T04:00:00Z");
+const PAST = "2020-06-01";
+const FUTURE = "2099-01-01";
+
+function terms(patch: Partial<DualTerms> = {}): DualTerms {
+  return {
+    direction: "",
+    underlying: "BTC",
+    principal: "1000",
+    strike: "100",
+    expiry: PAST,
+    apr: "10",
+    actual: "10",
+    actualKind: "rate",
+    platform: "示例交易所",
+    spot: "",
+    ...patch,
+  };
+}
+
+function dual(id: string, cur: Cur, patch: Partial<DualTerms> = {}, qty = patch.principal ?? "1000"): Hold {
+  const dualTerms = terms({ principal: qty, ...patch });
+  return {
+    id,
+    name: id,
+    cat: "加密",
+    cur,
+    qty,
+    px: "1",
+    inc: true,
+    note: "",
+    priceMode: "manual",
+    section: "dual",
+    costPx: "",
+    costBasis: "",
+    dual: dualTerms,
+  };
+}
+
+function book(holds: Hold[], rate = "7"): Plan {
+  return {
+    rate,
+    rateAuto: false,
+    mode: "amt",
+    disp: "USD",
+    contrib: "",
+    ret: "",
+    years: "10",
+    holds,
+    cats: [],
+    log: [],
+    policies: [],
+    snapshots: [],
+  };
+}
+
+function quote(price: string, expiry = PAST) {
+  return [{ expiry, at: settlementStamp(expiry), price, via: "测试行情" }];
+}
+
+function settled(plan: Plan) {
+  return plan.holds.find((hold) => hold.section === "dual" && hold.dual?.settlement);
+}
+
+function proceeds(plan: Plan) {
+  return plan.holds.find((hold) => hold.settledFrom);
+}
+
+test("round half away from zero at 8 places", () => {
+  const parsed = parseDec("1.123456785");
+  assert.ok(parsed != null);
+  assert.equal(Number(roundDec(parsed, 8)) / 1e12, 1.12345679);
+});
+
+test("exercise rules: stablecoin exercises at or below the strike, bitcoin only above it", () => {
+  const low = parseDec("99")!;
+  const mid = parseDec("100")!;
+  const high = parseDec("101")!;
+  const strike = parseDec("100")!;
+  assert.equal(willExercise("stable", high, strike), false);
+  assert.equal(willExercise("stable", mid, strike), true);
+  assert.equal(willExercise("stable", low, strike), true);
+  assert.equal(willExercise("btc", high, strike), true);
+  assert.equal(willExercise("btc", mid, strike), false);
+  assert.equal(willExercise("btc", low, strike), false);
+});
+
+test("profit is principal times the actual rate", () => {
+  const stable = dualValue(dual("示例稳定币双币", "USD", { principal: "1000", actual: "2.55" }, "1000"));
+  assert.deepEqual(stable, { principal: 1000, profit: 25.5, market: 1025.5 });
+  const bitcoin = btcParts("0.5", "2.5");
+  assert.ok(bitcoin);
+  assert.equal(Number(bitcoin.principal) / 1e12, 0.5);
+  assert.equal(Number(bitcoin.profit) / 1e12, 0.0125);
+  assert.equal(Number(bitcoin.total) / 1e12, 0.5125);
+});
+
+test("a stablecoin dual that finishes out of the money stays in stablecoin, once", () => {
+  const plan = applyDualSettlement(book([dual("示例稳定未行权", "USD", { actual: "10", strike: "100" })]), quote("150"), NOW);
+  const row = settled(plan);
+  const moved = proceeds(plan);
+  assert.equal(row?.dual?.settlement?.exercised, false);
+  assert.equal(row?.dual?.settlement?.section, "stable");
+  assert.equal(row?.dual?.settlement?.qty, "1100");
+  assert.equal(moved?.section, "stable");
+  assert.equal(moved?.qty, "1000");
+  assert.equal(moved?.stable?.actualAmount, "100");
+  assert.equal(nativeMarket(row!), null);
+  assert.equal(nativeMarket(moved!), 1100);
+  assert.equal(summarize(plan).total, 1100);
+  assert.equal(plan.holds.filter((hold) => hold.section === "dual" && !hold.dual?.settlement).length, 0);
+});
+
+test("a stablecoin dual exercises when the 16:00 price is below or equal to the strike", () => {
+  for (const price of ["90", "100"]) {
+    const plan = applyDualSettlement(book([dual("示例稳定行权", "USD", { actual: "10", strike: "100" })]), quote(price), NOW, { price: 100, via: "测试现价", asOf: null });
+    const moved = proceeds(plan);
+    assert.equal(settled(plan)?.dual?.settlement?.exercised, true, price);
+    assert.equal(moved?.section, "btc");
+    assert.equal(moved?.qty, "11");
+    assert.equal(moved?.costBasis, "1000");
+    assert.equal(nativeMarket(moved!), 1100);
+    assert.equal(summarize(plan).total, 1100);
+  }
+});
+
+test("a bitcoin dual exercises only when the 16:00 price is above the strike", () => {
+  const above = applyDualSettlement(book([dual("示例比特币行权", "BTC", { principal: "0.2", actual: "10", strike: "100" }, "0.2")]), quote("150"), NOW);
+  const moved = proceeds(above);
+  assert.equal(settled(above)?.dual?.settlement?.exercised, true);
+  assert.equal(moved?.section, "stable");
+  assert.equal(moved?.cur, "USD");
+  assert.equal(moved?.qty, "20");
+  assert.equal(moved?.stable?.actualAmount, "2");
+  assert.equal(nativeMarket(moved!), 22);
+  assert.equal(summarize(above).total, 22);
+
+  for (const price of ["100", "80"]) {
+    const plan = applyDualSettlement(book([dual("示例比特币未行权", "BTC", { principal: "0.2", actual: "10", strike: "100" }, "0.2")]), quote(price), NOW, { price: 40000, via: "测试现价", asOf: null });
+    const row = proceeds(plan);
+    assert.equal(settled(plan)?.dual?.settlement?.exercised, false, price);
+    assert.equal(row?.section, "btc");
+    assert.equal(row?.qty, "0.22");
+    assert.equal(nativeMarket(settled(plan)!), null);
+    assert.equal(summarize(plan).total, 8800);
+  }
+});
+
+test("a yuan dual follows the stablecoin rule", () => {
+  const plan = applyDualSettlement(book([dual("示例人民币双币", "CNY", { actual: "10", strike: "100" })], "1"), quote("150"), NOW);
+  assert.equal(settled(plan)?.dual?.settlement?.exercised, false);
+  assert.equal(proceeds(plan)?.cur, "CNY");
+  assert.equal(summarize(plan).total, 1100);
+});
+
+test("an open dual is not archived and does not use the spot price", () => {
+  const hold = dual("示例未到期", "USD", { expiry: FUTURE, actual: "10", spot: "1" });
+  const source = book([hold]);
+  assert.equal(isDue(FUTURE, NOW), false);
+  const plan = applyDualSettlement(source, quote("1", FUTURE), NOW);
+  assert.equal(plan, source);
+  assert.equal(dualValue(plan.holds[0])?.market, 1100);
+  assert.equal(dualView(plan.holds[0], NOW).phase, "open");
+});
+
+test("missing actual rate or 16:00 price does not invent a settlement", () => {
+  const noRate = applyDualSettlement(book([dual("示例缺收益率", "USD", { actual: "" })]), quote("150"), NOW);
+  assert.equal(proceeds(noRate), undefined);
+  assert.equal(settled(noRate), undefined);
+  assert.equal(dualView(noRate.holds[0], NOW).phase, "blocked");
+  assert.deepEqual(dualView(noRate.holds[0], NOW).reasons, ["actual"]);
+  assert.equal(noRate.holds[0].dual?.fix?.price, "150");
+  assert.equal(summarize(noRate).total, 1000);
+
+  const noPrice = applyDualSettlement(book([dual("示例缺价格", "USD", { actual: "10" })]), [], NOW);
+  assert.equal(proceeds(noPrice), undefined);
+  assert.equal(dualView(noPrice.holds[0], NOW).reasons.includes("price"), true);
+  assert.equal(dualValue(noPrice.holds[0])?.market, 1100);
+  assert.equal(summarize(noPrice).total, 1100);
+  assert.equal(settlementAppeared(book([]), noPrice), false);
+});
+
+test("a typed 16:00 price settles, and a later edit of the rate recomputes without a new guess", () => {
+  const stamp = settlementStamp(PAST);
+  const hold = dual("示例手填价格", "USD", { actual: "10", strike: "100", fix: { at: stamp, price: "150", via: "手填" } });
+  const plan = applyDualSettlement(book([hold]), [], NOW);
+  assert.equal(settled(plan)?.dual?.settlement?.exercised, false);
+  assert.equal(settled(plan)?.dual?.settlement?.via, "手填");
+  assert.equal(proceeds(plan)?.stable?.actualAmount, "100");
+  const edited = applyDualSettlement(
+    {
+      ...plan,
+      holds: plan.holds.map((row) => (row.section === "dual" && row.dual ? { ...row, dual: { ...row.dual, actual: "20" } } : row)),
+    },
+    [],
+    NOW,
+  );
+  assert.equal(proceeds(edited)?.qty, "1000");
+  assert.equal(proceeds(edited)?.stable?.actualAmount, "200");
+  assert.equal(summarize(edited).total, 1200);
+});
+
+test("an adjustment on the settled row is kept until the dual terms change", () => {
+  const plan = applyDualSettlement(book([dual("示例调仓", "USD", { actual: "10" })]), quote("150"), NOW);
+  const id = proceeds(plan)?.id;
+  const tweaked = {
+    ...plan,
+    holds: plan.holds.map((row) => (row.id === id ? { ...row, qty: "999" } : row)),
+  };
+  const again = applyDualSettlement(tweaked, quote("150"), NOW);
+  assert.equal(proceeds(again)?.qty, "999");
+  assert.equal(again.holds.filter((row) => row.settledFrom).length, 1);
+});
+
+test("minute parsers ignore a candle from any other minute", () => {
+  const start = 1_700_000_000;
+  assert.equal(parseCoinbaseMinuteOpen([[start + 60, 1, 9, 8, 7, 1], [start, 1, 5, 4.2, 3, 1]], start), 4.2);
+  assert.equal(parseCoinbaseMinuteOpen([[start + 60, 1, 9, 8, 7, 1]], start), null);
+  assert.equal(parseBitstampMinuteOpen({ data: { ohlc: [{ timestamp: String(start), open: "6.5" }, { timestamp: String(start + 60), open: "9" }] } }, start), 6.5);
+  assert.equal(parseBitstampMinuteOpen({ data: { ohlc: [{ timestamp: String(start + 60), open: "9" }] } }, start), null);
+});
+
+test("settlement uses the 16:00 candle and not the live bitcoin price", async () => {
+  const expiry = PAST;
+  const start = Math.floor(Date.parse(settlementStamp(expiry)) / 1000);
+  const doc: Doc = {
+    app: "asset-plan",
+    version: 3,
+    asOf: "2020-06-02",
+    plan: book([
+      dual("示例取价", "USD", { expiry, actual: "10", strike: "100" }),
+      { id: "btc", name: "示例比特币", cat: "加密", cur: "USD", qty: "1", px: "", inc: true, note: "", priceMode: "auto", priceSource: "bitcoin", section: "btc", costPx: "", costBasis: "" },
+    ]),
+  };
+  const result = await refreshPrices(doc, {
+    now: NOW.getTime(),
+    fetchImpl: async (url) => {
+      const href = String(url);
+      if (href.includes("api.exchange.coinbase.com")) return Response.json([[start, 1, 3, 150.2, 2, 1]]);
+      if (href.includes("coingecko")) return Response.json({ bitcoin: { usd: 999 } });
+      return new Response("no", { status: 404 });
+    },
+  });
+  assert.equal(result.dualFixes.length, 1);
+  assert.equal(result.dualFixes[0]?.price, "150.20");
+  assert.equal(result.bitcoin?.price, 999);
+  const settledPlan = applyDualSettlement(result.doc.plan, result.dualFixes, NOW, result.bitcoin);
+  assert.equal(settled(settledPlan)?.dual?.settlement?.price, "150.20");
+  assert.equal(settled(settledPlan)?.dual?.settlement?.exercised, false);
+  assert.notEqual(settled(settledPlan)?.dual?.settlement?.price, "999.00");
+});

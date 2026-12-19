@@ -3,6 +3,7 @@ import { formatDec, parseDec } from "./decimal.ts";
 import { isLocalStamp, orderEntry } from "./ledger.ts";
 import { localDate, localStamp } from "./money.ts";
 import { migrateDoc, upgradeHold } from "./plan.ts";
+import { bookBtcUsd } from "./dual.ts";
 import { nativeFigures } from "./returns.ts";
 import { holdingValue } from "./summary.ts";
 import { canonicalTicker } from "./universe.ts";
@@ -13,6 +14,8 @@ import {
   type Cat,
   type Cur,
   type Doc,
+  type DualFix,
+  type DualSettlement,
   type DualTerms,
   type Hold,
   type ImportResult,
@@ -53,6 +56,7 @@ const HOLD_KEYS = new Set([
   "platform",
   "dividends",
   "legacyPremium",
+  "settledFrom",
 ]);
 const CAT_KEYS = new Set(["id", "name", "cur", "amt", "pct", "cap", "note", "vooPool"]);
 const POLICY_KEYS = new Set(["id", "holder", "insured", "beneficiary", "name", "type", "coverage", "cur", "annualPremium", "termYears", "effective", "paidOverride", "unpaidOverride", "note"]);
@@ -102,7 +106,7 @@ function text(value: unknown): string {
 }
 
 function currency(value: unknown, fallback: Cur, warnings: string[], label: string): Cur {
-  if (value === "USD" || value === "CNY") return value;
+  if (value === "USD" || value === "CNY" || value === "BTC") return value;
   if (value != null && value !== "") warnings.push(`${label}的币种无法识别，已按${fallback === "USD" ? "美元" : "人民币"}。`);
   return fallback;
 }
@@ -116,11 +120,44 @@ function sectionOf(value: unknown): Section | undefined {
   return typeof value === "string" && (SECTIONS as readonly string[]).includes(value) ? (value as Section) : undefined;
 }
 
+function readFix(value: unknown): DualFix | undefined {
+  if (!isRecord(value)) return undefined;
+  const at = text(value.at);
+  const price = text(value.price);
+  if (!at || !price) return undefined;
+  return { at, price, via: text(value.via) };
+}
+
+function readSettlement(value: unknown): DualSettlement | undefined {
+  if (!isRecord(value)) return undefined;
+  const section = value.section === "btc" || value.section === "stable" ? value.section : null;
+  const cur = value.cur === "USD" || value.cur === "CNY" || value.cur === "BTC" ? value.cur : null;
+  if (!section || !cur || typeof value.exercised !== "boolean") return undefined;
+  const at = text(value.at);
+  const price = text(value.price);
+  const qty = text(value.qty);
+  const holdingId = text(value.holdingId);
+  if (!at || !price || !qty || !holdingId) return undefined;
+  return {
+    at,
+    price,
+    via: text(value.via),
+    exercised: value.exercised,
+    section,
+    cur,
+    qty,
+    principal: text(value.principal),
+    profit: text(value.profit),
+    costBasis: text(value.costBasis),
+    holdingId,
+  };
+}
+
 function readDual(value: unknown): DualTerms | undefined {
   if (!isRecord(value)) return undefined;
   const direction = value.direction === "high-sell" || value.direction === "高卖" ? "high-sell" : value.direction === "low-buy" || value.direction === "低买" ? "low-buy" : "";
   const actualKind = value.actualKind === "rate" || value.actualKind === "amount" ? value.actualKind : "";
-  return {
+  const dual: DualTerms = {
     direction,
     underlying: text(value.underlying),
     principal: text(value.principal),
@@ -132,6 +169,11 @@ function readDual(value: unknown): DualTerms | undefined {
     platform: text(value.platform),
     spot: text(value.spot),
   };
+  const fix = readFix(value.fix);
+  if (fix) dual.fix = fix;
+  const settlement = readSettlement(value.settlement);
+  if (settlement) dual.settlement = settlement;
+  return dual;
 }
 
 function readStable(value: unknown): StableTerms | undefined {
@@ -179,6 +221,11 @@ function readHold(value: unknown, index: number, warnings: string[]): Hold {
   if (value.platform != null && hold.section !== "dual") hold.platform = text(value.platform);
   if (value.dividends != null) hold.dividends = text(value.dividends);
   if (value.legacyPremium === true) hold.legacyPremium = true;
+  if (typeof value.settledFrom === "string" && value.settledFrom) hold.settledFrom = value.settledFrom;
+  if (hold.cur === "BTC" && hold.section !== "dual") {
+    warnings.push(`${label}的比特币币种只用于双币，已按美元。`);
+    hold.cur = "USD";
+  }
   hold.extra = leftover(value, HOLD_KEYS);
   return hold;
 }
@@ -400,7 +447,7 @@ export function exportCsv(doc: Doc): string {
   const fxRate = rate != null && Number.isFinite(rate) && rate > 0 ? rate : null;
   const lines = [header.join(",")];
   for (const hold of doc.plan.holds) {
-    const value = holdingValue(hold, doc.plan.disp, fxRate);
+    const value = holdingValue(hold, doc.plan.disp, fxRate, bookBtcUsd(doc.plan.holds));
     const figures = nativeFigures(hold);
     const native = figures.market == null ? "" : String(figures.market);
     const disp = value.counted && value.disp != null ? new Intl.NumberFormat("zh-CN", { style: "currency", currency: doc.plan.disp, currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value.disp) : "";

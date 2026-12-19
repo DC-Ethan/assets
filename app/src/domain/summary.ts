@@ -1,4 +1,5 @@
 import { countsInTotal } from "./count.ts";
+import { bookBtcUsd } from "./dual.ts";
 import { cents, filled, fx, num, otherCur, rateOf } from "./money.ts";
 import { nativeMarket } from "./returns.ts";
 import type { Cat, Cur, Hold, Plan, Section } from "./types.ts";
@@ -54,13 +55,13 @@ export interface Summary {
   includedCount: number;
 }
 
-export function holdingValue(hold: { name: string; qty: string; px: string; inc: boolean; cur: Cur; section?: Hold["section"]; costPx?: string; costBasis?: string; dual?: Hold["dual"]; stable?: Hold["stable"]; ticker?: string }, disp: Cur, rate: number | null): ValueRow {
+export function holdingValue(hold: { name: string; qty: string; px: string; inc: boolean; cur: Cur; section?: Hold["section"]; costPx?: string; costBasis?: string; dual?: Hold["dual"]; stable?: Hold["stable"]; ticker?: string }, disp: Cur, rate: number | null, btcUsd: number | null = null): ValueRow {
   const market = nativeMarket(hold as Hold);
   const present = hold.name.trim() !== "" || hold.qty.trim() !== "" || hold.px.trim() !== "" || (hold.ticker ?? "").trim() !== "";
   const native = market ?? 0;
   if (!present || hold.inc === false) return { counted: false, native, disp: null, pending: false, fxGap: false };
   if (market == null) return { counted: true, native: 0, disp: null, pending: true, fxGap: false };
-  const converted = fx(market, hold.cur, disp, rate);
+  const converted = fx(market, hold.cur, disp, rate, btcUsd);
   if (converted == null) return { counted: true, native: market, disp: null, pending: false, fxGap: true };
   return { counted: true, native: market, disp: cents(converted), pending: false, fxGap: false };
 }
@@ -121,6 +122,7 @@ export function summarize(plan: Plan): Summary {
   const disp = plan.disp;
   const other = otherCur(disp);
   const rate = rateOf(plan.rate);
+  const btcUsd = bookBtcUsd(plan.holds);
   const vooNames = new Set(plan.cats.filter(inVooPool).map((cat) => cat.name));
   let known = 0;
   let pendingCount = 0;
@@ -133,7 +135,7 @@ export function summarize(plan: Plan): Summary {
 
   for (const hold of plan.holds) {
     if (!countsInTotal(hold, plan.omit)) continue;
-    const row = holdingValue(hold, disp, rate);
+    const row = holdingValue(hold, disp, rate, btcUsd);
     if (!row.counted) continue;
     includedCount += 1;
     if (row.pending) pendingCount += 1;

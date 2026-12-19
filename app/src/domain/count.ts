@@ -1,3 +1,4 @@
+import { isSettledDual } from "./dual.ts";
 import type { AssetGroup, AssetSection, Hold, Plan, Section, TotalOmit } from "./types.ts";
 
 export const ASSET_GROUPS: readonly AssetGroup[] = ["us", "crypto", "cash", "other"];
@@ -33,8 +34,9 @@ export function sectionIncluded(omit: TotalOmit | undefined, section: AssetSecti
  * 港险 holdings stay on the old `inc` rule. Policies are not holdings and never enter the total.
  * A missing section or a missing omit map counts, which is how older books behave.
  */
-export function countsInTotal(hold: Pick<Hold, "inc" | "section" | "cur">, omit: TotalOmit | undefined): boolean {
+export function countsInTotal(hold: Pick<Hold, "inc" | "section" | "cur" | "dual">, omit: TotalOmit | undefined): boolean {
   if (hold.inc === false) return false;
+  if (isSettledDual(hold)) return false;
   const section = hold.section;
   if (!section || section === "insurance") return true;
   const group = groupOf(section);

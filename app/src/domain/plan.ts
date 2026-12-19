@@ -248,6 +248,7 @@ export function patchHolding(plan: Plan, id: string, patch: Partial<Hold>): Plan
       if (patch.stable) next.stable = { ...(hold.stable ?? emptyStable(hold)), ...patch.stable };
       if (next.section === "dual" && !next.dual) next.dual = emptyDual(next);
       if (next.section === "stable" && !next.stable) next.stable = emptyStable(next);
+      if (next.section !== "dual" && next.cur === "BTC") next.cur = "USD";
       if (next.priceMode === "manual") {
         next.priceError = "";
         next.priceStale = false;
@@ -265,10 +266,17 @@ export function syncPrincipals(plan: Plan): Plan {
 }
 
 export function removeHolding(plan: Plan, id: string): Plan {
+  const ids = new Set<string>([id]);
+  const target = plan.holds.find((hold) => hold.id === id);
+  const dualId = target?.settledFrom || (target?.section === "dual" ? id : "");
+  if (dualId) {
+    ids.add(dualId);
+    for (const hold of plan.holds) if (hold.id === dualId || hold.settledFrom === dualId) ids.add(hold.id);
+  }
   return {
     ...plan,
-    holds: plan.holds.filter((hold) => hold.id !== id),
-    log: plan.log.filter((entry) => entry.holdingId !== id),
+    holds: plan.holds.filter((hold) => !ids.has(hold.id)),
+    log: plan.log.filter((entry) => !ids.has(entry.holdingId)),
   };
 }
 

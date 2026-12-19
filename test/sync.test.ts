@@ -347,6 +347,8 @@ test("the public repo does not contain an access token or plaintext demo holding
     "https://qt.gtimg.cn",
     "https://api.coingecko.com",
     "https://api.coinbase.com",
+    "https://api.exchange.coinbase.com",
+    "https://www.bitstamp.net",
     "https://open.er-api.com",
     "https://api.frankfurter.app",
     "https://api.gold-api.com",

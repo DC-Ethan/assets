@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { previewCostSentence } from "../domain/cost.ts";
 import { localStamp, money, signedPct } from "../domain/money.ts";
 import { entriesForHolding } from "../domain/ledger.ts";
+import { BLOCK_LABEL, dualView, settlementStamp } from "../domain/dual.ts";
 import { assetReturn, dualValue, nativeFigures, sectionLabel, trendPoints } from "../domain/returns.ts";
 import type { Hold, Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
@@ -107,8 +108,11 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
       </div>
     );
   }
-  const row = assetReturn(doc.plan, hold);
-  const native = nativeFigures(hold);
+  const proceeds = hold.dual?.settlement ? doc.plan.holds.find((item) => item.id === hold.dual?.settlement?.holdingId) : undefined;
+  const valued = proceeds ?? hold;
+  const row = assetReturn(doc.plan, valued);
+  const native = nativeFigures(valued);
+  const phase = hold.section === "dual" ? dualView(hold) : null;
   const entries = entriesForHolding(doc.plan, hold.id);
   const title = hold.ticker || hold.name || "未命名";
   return (
@@ -119,7 +123,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
           <button type="button" className="min-h-10 text-sm text-pine lg:hidden" onClick={onClose}>返回</button>
           <div className="min-w-0">
             <p className="truncate text-lg font-semibold">{title}</p>
-            <p className="text-xs text-muted">{sectionLabel(hold.section ?? "other")}{hold.quoteVia ? ` · ${hold.quoteVia}` : ""}</p>
+            <p className="text-xs text-muted">{hold.settledFrom ? "双币结算 · " : ""}{sectionLabel(hold.section ?? "other")}{hold.quoteVia ? ` · ${hold.quoteVia}` : ""}</p>
           </div>
           <button type="button" className="hidden min-h-10 text-sm text-muted lg:inline" onClick={onClose}>关闭</button>
         </div>
@@ -127,7 +131,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
           <div className="grid grid-cols-2 gap-2">
             <article className="rounded-2xl bg-paper px-3 py-3">
               <p className="text-xs text-muted">市值</p>
-              <p className="mt-1 text-lg font-semibold tabular">{shown(native.market == null ? "—" : money(native.market, hold.cur), maskMoney)}</p>
+              <p className="mt-1 text-lg font-semibold tabular">{shown(native.market == null ? "—" : money(native.market, valued.cur), maskMoney)}</p>
             </article>
             <article className="rounded-2xl bg-paper px-3 py-3">
               <p className="text-xs text-muted">总收益额</p>
@@ -182,10 +186,18 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
                   }}
                 />
               </Field>
-              <Field label="币种">
-                <SelectInput value={hold.cur} onChange={(event) => patchHold(hold.id, { cur: event.target.value === "USD" ? "USD" : "CNY" })}>
+              <Field label="币种" hint={hold.section === "dual" ? "选比特币就是比特币双币，美元或人民币是稳定币双币。" : undefined}>
+                <SelectInput
+                  value={hold.cur}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const cur = hold.section === "dual" && value === "BTC" ? "BTC" : value === "USD" ? "USD" : "CNY";
+                    patchHold(hold.id, { cur });
+                  }}
+                >
                   <option value="USD">美元</option>
                   <option value="CNY">人民币</option>
+                  {hold.section === "dual" ? <option value="BTC">比特币</option> : null}
                 </SelectInput>
               </Field>
             </div>
@@ -206,7 +218,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
             )}
             {hold.section === "dual" && hold.dual ? (
               <div className="grid gap-3 rounded-2xl border border-line p-3">
-                <p className="text-xs leading-5 text-muted">全部手填。实际收益额 = 本金 × 实际收益率，市值 = 本金 + 实际收益额。方向不参与计算。</p>
+                <p className="text-xs leading-5 text-muted">持有期间仍用手填收益率，不用现价。到期日香港时间 16:00 后，用那一刻的比特币价格和行权价比较。稳定币双币：价格高于行权价则不行权，否则行权，相等也行权。比特币双币相反，相等不行权。未行权时本金加收益留在原币种；行权时按行权价换成另一种。归档后不再计入进行中的双币。</p>
                 <Field label="标的">
                   <TextInput value={hold.dual.underlying} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, underlying: event.target.value } })} />
                 </Field>
@@ -222,7 +234,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
                   <Field label="年化收益率 %">
                     <TextInput inputMode="decimal" value={hold.dual.apr} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, apr: event.target.value } })} />
                   </Field>
-                  <Field label="实际收益率 %" hint="留空则收益额按 0。">
+                  <Field label="实际收益率 %" hint="到期前留空则收益额按 0。到期结算必须填写，否则不归类。">
                     <TextInput inputMode="decimal" value={hold.dual.actual} onChange={(event) => patchHold(hold.id, { dual: { ...hold.dual!, actual: event.target.value, actualKind: event.target.value.trim() ? "rate" : "" } })} />
                   </Field>
                 </div>
@@ -237,6 +249,26 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
                   </SelectInput>
                 </Field>
                 <p className="text-sm tabular">实际收益额 {shown(dualValue(hold) ? money(dualValue(hold)!.profit, hold.cur) : "—", maskMoney)} · 市值 {shown(dualValue(hold) ? money(dualValue(hold)!.market, hold.cur) : "—", maskMoney)}</p>
+                {phase?.phase === "settled" && phase.settlement ? (
+                  <p className="text-sm leading-6">已归档，{phase.settlement.exercised ? "行权" : "未行权"}。16:00 价格 {phase.settlement.price}（{phase.settlement.via}）。归入{phase.settlement.section === "btc" ? "比特币" : "稳定币"} {phase.settlement.cur === "BTC" ? `${phase.settlement.qty} BTC` : money(Number(phase.settlement.qty), phase.settlement.cur)}。不再计入进行中的双币。</p>
+                ) : null}
+                {phase?.phase === "blocked" ? <p className="text-sm leading-6 text-clay">待结算：{phase.reasons.map((reason) => BLOCK_LABEL[reason]).join("、")}。缺的数字不会被猜成一个结果。</p> : null}
+                {phase?.phase === "blocked" && phase.reasons.includes("price") ? (
+                  <Field label="行权日 16:00 比特币价格" hint="行情没拿到时才填。留空就继续待结算。">
+                    <TextInput
+                      inputMode="decimal"
+                      value={hold.dual?.fix?.at === settlementStamp(hold.dual.expiry) ? (hold.dual?.fix?.price ?? "") : ""}
+                      onChange={(event) => {
+                        const price = event.target.value.trim();
+                        const at = settlementStamp(hold.dual?.expiry ?? "");
+                        const dual = { ...hold.dual! };
+                        if (price && at) dual.fix = { at, price, via: "手填" };
+                        else delete dual.fix;
+                        patchHold(hold.id, { dual });
+                      }}
+                    />
+                  </Field>
+                ) : null}
               </div>
             ) : null}
             {hold.section === "stable" && hold.stable ? (
@@ -296,7 +328,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
             <h3 className="mb-2 text-sm font-medium">交易流水</h3>
             <HistoryList entries={entries} showHolding={false} />
           </div>
-          {readonly ? null : <Button variant="danger" onClick={() => void removeHold(hold.id)}>删除这笔记</Button>}
+          {readonly ? null : <Button variant="danger" onClick={() => void removeHold(hold.settledFrom || hold.id)}>{hold.settledFrom || hold.dual?.settlement ? "删除归档和归入的那一笔" : "删除这笔记"}</Button>}
         </div>
       </aside>
     </div>
