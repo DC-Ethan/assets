@@ -8,6 +8,7 @@ import { localDate } from "./domain/money.ts";
 import { applyDualSettlement, settlementAppeared, type SettlementQuote } from "./domain/dual.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
+import { rememberPage, parsePageRoute, type CryptoTab } from "./domain/route.ts";
 import { portfolioReturns, setYearStartTotal, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
 import { BackupError } from "./domain/io.ts";
@@ -39,6 +40,8 @@ interface PlanApi {
   summary: Summary;
   view: ViewId;
   setView: (view: ViewId) => void;
+  cryptoTab: CryptoTab;
+  setCryptoTab: (tab: CryptoTab) => void;
   holdingTab: HoldingTab;
   setHoldingTab: (tab: HoldingTab) => void;
   online: boolean;
@@ -134,7 +137,24 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveLabel, setSaveLabel] = useState("读取中");
-  const [view, setView] = useState<ViewId>("overview");
+  const initialPage = parsePageRoute(typeof location === "undefined" ? "" : location.hash);
+  const [view, setViewState] = useState<ViewId>(initialPage.view);
+  const [cryptoTab, setCryptoTabState] = useState<CryptoTab>(initialPage.crypto);
+  const viewRef = useRef(initialPage.view);
+  const cryptoRef = useRef(initialPage.crypto);
+  const setView = useCallback((next: ViewId) => {
+    const tab = next === "crypto" && viewRef.current === "crypto" ? cryptoRef.current : "btc";
+    viewRef.current = next;
+    cryptoRef.current = tab;
+    setViewState(next);
+    setCryptoTabState(tab);
+    if (!readonly) rememberPage({ view: next, crypto: tab });
+  }, [readonly]);
+  const setCryptoTab = useCallback((tab: CryptoTab) => {
+    cryptoRef.current = tab;
+    setCryptoTabState(tab);
+    if (!readonly && viewRef.current === "crypto") rememberPage({ view: "crypto", crypto: tab });
+  }, [readonly]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [holdingTab, setHoldingTab] = useState<HoldingTab>("holds");
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
@@ -448,6 +468,8 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       summary,
       view,
       setView,
+      cryptoTab,
+      setCryptoTab,
       holdingTab,
       setHoldingTab,
       online,
@@ -644,7 +666,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       saveSyncSettings,
       clearSyncSecrets,
     }),
-    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, holdingTab, selectedId, online, refreshMsg, refreshFailures, refreshing, importNote, meta, bgSync, catError, reminder, readonly, editPlan, replaceDoc, refresh, ask, markExported, updateMeta, syncNote, syncing, runSync, saveSyncSettings, clearSyncSecrets],
+    [ready, loadError, saveLabel, doc, summary, returns, insurance, view, setView, cryptoTab, setCryptoTab, holdingTab, selectedId, online, refreshMsg, refreshFailures, refreshing, importNote, meta, bgSync, catError, reminder, readonly, editPlan, replaceDoc, refresh, ask, markExported, updateMeta, syncNote, syncing, runSync, saveSyncSettings, clearSyncSecrets],
   );
 
   return <PlanContext.Provider value={api}>{children}</PlanContext.Provider>;

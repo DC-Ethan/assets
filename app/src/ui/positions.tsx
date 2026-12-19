@@ -225,8 +225,8 @@ function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
 }
 
 export function CryptoPage() {
-  const { doc, addPosition, readonly } = usePlan();
-  const [tab, setTab] = useState<"btc" | "dual" | "stable">("btc");
+  const { doc, addPosition, readonly, cryptoTab, setCryptoTab } = usePlan();
+  const tab = cryptoTab;
   const holds = doc.plan.holds.filter((hold) => hold.section === tab);
   const openDuals = holds.filter((hold) => dualView(hold).phase === "open");
   const blockedDuals = holds.filter((hold) => dualView(hold).phase === "blocked");
@@ -240,7 +240,7 @@ export function CryptoPage() {
       <GroupCount group="crypto" label="加密" />
       <div role="tablist" aria-label="加密分类" className="flex gap-2">
         {([["btc", "比特币"], ["dual", "双币"], ["stable", "稳定币"]] as const).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "min-h-10 rounded-full bg-ink px-4 text-sm text-white" : "min-h-10 rounded-full bg-white px-4 text-sm"} onClick={() => setTab(id)}>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "min-h-10 rounded-full bg-ink px-4 text-sm text-white" : "min-h-10 rounded-full bg-white px-4 text-sm"} onClick={() => setCryptoTab(id)}>
             {label}
           </button>
         ))}
