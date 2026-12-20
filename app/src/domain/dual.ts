@@ -16,6 +16,8 @@ import type { Cur, DualFix, DualSettlement, DualTerms, Hold, Plan, StableTerms }
  * 稳定币双币行权：本金加收益按行权价换成比特币，归入比特币。
  * 比特币双币未行权：本金加收益留在比特币，归入比特币。
  * 比特币双币行权：本金加收益按行权价换成美元，归入稳定币。
+ * 归入的那一笔不沿用双币的名称：比特币叫「比特币」，稳定币叫「USDC」。
+ * 存放平台默认「交易所活期理财」。已经改过的名称或平台会保留。
  *
  * 缺实际收益率、行权价、本金，或没有 16:00 价格时，不结算，也不补一个数。
  * 归档后的双币不再计入进行中的双币；金额只在归入的那一笔记上。
@@ -23,6 +25,8 @@ import type { Cur, DualFix, DualSettlement, DualTerms, Hold, Plan, StableTerms }
 
 const BTC_PLACES = 8;
 const HKT_SUFFIX = "+08:00";
+const PROCEEDS_PLATFORM = "交易所活期理财";
+const LEGACY_PROCEEDS_NAME = "双币结算";
 
 export type DualKind = "stable" | "btc";
 export type DualBlockReason = "actual" | "price" | "strike" | "principal";
@@ -203,8 +207,57 @@ interface ProceedsSpec {
   fix: DualFix;
 }
 
-function stableTerms(platform: string, principal: string, profit: string): StableTerms {
-  return { platform, chain: "", principal, apr: "", actualAmount: profit, period: "", risk: "" };
+function stableTerms(principal: string, profit: string): StableTerms {
+  return { platform: PROCEEDS_PLATFORM, chain: "", principal, apr: "", actualAmount: profit, period: "", risk: "" };
+}
+
+function proceedsName(section: "btc" | "stable"): string {
+  return section === "btc" ? "比特币" : "USDC";
+}
+
+/**
+ * Empty, the parent dual's name, 「双币结算」, or the other section's own default
+ * still count as unset. Any other text was typed by hand and is kept.
+ */
+function nameNeedsDefault(current: string, dual: Hold, section: "btc" | "stable"): boolean {
+  const name = current.trim();
+  if (!name || name === dual.name.trim() || name === LEGACY_PROCEEDS_NAME) return true;
+  if (name === "比特币" || name === "USDC") return name !== proceedsName(section);
+  return false;
+}
+
+function visiblePlatform(hold: Hold): string {
+  if (hold.section === "stable") return hold.stable?.platform ?? "";
+  return hold.platform ?? "";
+}
+
+/** Empty, or still equal to the parent dual's platform, still counts as unset. */
+function platformNeedsDefault(current: string, dual: Hold): boolean {
+  const platform = current.trim();
+  const parent = dual.dual?.platform.trim() ?? "";
+  return !platform || platform === parent;
+}
+
+/**
+ * Put the canonical name and default platform on a proceeds row.
+ * A name or platform the user has since changed is left as they wrote it.
+ * `previous` is the stored row when a rewrite has already replaced fields.
+ */
+function applyProceedsLabels(hold: Hold, section: "btc" | "stable", dual: Hold, previous: Hold = hold): Hold {
+  let next = hold;
+  if (nameNeedsDefault(previous.name, dual, section)) {
+    const name = proceedsName(section);
+    if (next.name !== name) next = { ...next, name };
+  }
+  const currentPlatform = visiblePlatform(previous);
+  const platform = platformNeedsDefault(currentPlatform, dual) ? PROCEEDS_PLATFORM : currentPlatform;
+  if (section === "btc") {
+    if ((next.platform ?? "") !== platform) next = { ...next, platform };
+  } else {
+    const stable = next.stable ?? { platform: "", chain: "", principal: next.qty, apr: "", actualAmount: "", period: "", risk: "" };
+    if (next.stable == null || stable.platform !== platform) next = { ...next, stable: { ...stable, platform } };
+  }
+  return next;
 }
 
 function decide(hold: Hold, quote: SettlementQuote | undefined, now: Date): { phase: "keep" } | { phase: "clear" } | { phase: "block"; fix?: DualFix; reasons: DualBlockReason[] } | { phase: "settle"; spec: ProceedsSpec } {
@@ -244,7 +297,7 @@ function decide(hold: Hold, quote: SettlementQuote | undefined, now: Date): { ph
       cur = hold.cur === "CNY" ? "CNY" : "USD";
       holdingQty = fiatText(fiat.principal);
       costBasis = holdingQty;
-      stable = stableTerms(dual.platform, holdingQty, fiatText(fiat.profit));
+      stable = stableTerms(holdingQty, fiatText(fiat.profit));
       settlement = {
         at: price.at,
         price: price.price,
@@ -307,7 +360,7 @@ function decide(hold: Hold, quote: SettlementQuote | undefined, now: Date): { ph
       cur = "USD";
       holdingQty = fiatText(principalUsd);
       costBasis = holdingQty;
-      stable = stableTerms(dual.platform, holdingQty, fiatText(profitUsd));
+      stable = stableTerms(holdingQty, fiatText(profitUsd));
       settlement = {
         at: price.at,
         price: price.price,
@@ -370,10 +423,9 @@ function spotFill(spot: SpotQuote | null, holds: readonly Hold[]): { px: string;
 
 function blankProceeds(spec: ProceedsSpec, dual: Hold, fill: { px: string; via: string; at?: string } | null): Hold {
   const inc = dual.inc !== false;
-  const name = dual.name.trim() || dual.dual?.underlying.trim() || "双币结算";
   const base: Hold = {
     id: spec.holdingId,
-    name,
+    name: proceedsName(spec.section),
     cat: dual.cat || "加密",
     cur: spec.section === "btc" ? "USD" : spec.cur === "CNY" ? "CNY" : "USD",
     qty: spec.holdingQty,
@@ -387,6 +439,7 @@ function blankProceeds(spec: ProceedsSpec, dual: Hold, fill: { px: string; via: 
     settledFrom: dual.id,
   };
   if (spec.section === "btc") {
+    base.platform = PROCEEDS_PLATFORM;
     base.priceSource = "bitcoin";
     if (fill) {
       base.quoteVia = fill.via;
@@ -395,7 +448,7 @@ function blankProceeds(spec: ProceedsSpec, dual: Hold, fill: { px: string; via: 
       base.priceStale = false;
     }
   } else if (spec.stable) {
-    base.stable = spec.stable;
+    base.stable = { ...spec.stable, platform: PROCEEDS_PLATFORM };
   }
   return base;
 }
@@ -433,12 +486,12 @@ function rewriteProceeds(existing: Hold, spec: ProceedsSpec, dual: Hold, fill: {
     next.px = "1";
     next.stable = spec.stable;
     delete next.priceSource;
+    delete next.platform;
     next.priceError = "";
     next.priceStale = false;
   }
-  if (!next.name.trim()) next.name = dual.name.trim() || dual.dual?.underlying.trim() || "双币结算";
   if (!next.cat.trim()) next.cat = dual.cat || "加密";
-  return next;
+  return applyProceedsLabels(next, spec.section, dual, existing);
 }
 
 function dualWithoutSettlement(dual: DualTerms, fix: DualFix | undefined): DualTerms {
@@ -454,6 +507,9 @@ function dualWithoutSettlement(dual: DualTerms, fix: DualFix | undefined): DualT
  * Returns the same plan when nothing changes, so a save is not forced.
  * A later edit of principal, rate, strike, currency, or the 16:00 price recomputes the proceeds.
  * A quantity change on the proceeds row is kept while those inputs stay the same.
+ * A name or platform the user changed on the proceeds row is kept.
+ * A proceeds name that is still blank, still the parent dual's name, or still「双币结算」is replaced.
+ * A proceeds platform that is still blank, or still the parent dual's platform, becomes「交易所活期理财」.
  */
 export function applyDualSettlement(plan: Plan, quotes: readonly SettlementQuote[] = [], now = new Date(), spot: SpotQuote | null = null): Plan {
   const byExpiry = new Map(quotes.map((quote) => [quote.expiry, quote]));
@@ -476,6 +532,11 @@ export function applyDualSettlement(plan: Plan, quotes: readonly SettlementQuote
       if (kept !== existing) changed = true;
       if (spec.section === "btc" && !kept.px.trim() && fill) {
         kept = { ...kept, px: fill.px, quoteVia: fill.via, lastPriceAt: fill.at, priceError: "", priceStale: false };
+        changed = true;
+      }
+      const labeled = applyProceedsLabels(kept, spec.section, dual);
+      if (labeled !== kept) {
+        kept = labeled;
         changed = true;
       }
       next.push(kept);
@@ -534,6 +595,22 @@ export function applyDualSettlement(plan: Plan, quotes: readonly SettlementQuote
   const drop = new Set(removed);
   const log = drop.size > 0 ? plan.log.filter((entry) => !drop.has(entry.holdingId)) : plan.log;
   return { ...plan, holds: next, log };
+}
+
+/** True when an already-settled proceeds row changed its name or platform. A brand-new proceeds row does not count. */
+export function proceedsLabelsChanged(before: Plan, after: Plan): boolean {
+  if (before === after) return false;
+  const prior = new Map<string, Hold>();
+  for (const hold of before.holds) if (hold.settledFrom) prior.set(hold.settledFrom, hold);
+  for (const hold of after.holds) {
+    if (!hold.settledFrom) continue;
+    const old = prior.get(hold.settledFrom);
+    if (!old) continue;
+    if (old.name !== hold.name) return true;
+    if ((old.platform ?? "") !== (hold.platform ?? "")) return true;
+    if ((old.stable?.platform ?? "") !== (hold.stable?.platform ?? "")) return true;
+  }
+  return false;
 }
 
 export interface DualView {

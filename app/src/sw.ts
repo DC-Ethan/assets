@@ -2,12 +2,12 @@ import { clientsClaim } from "workbox-core";
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { NetworkFirst } from "workbox-strategies";
-import { applyDualSettlement, settlementAppeared } from "./domain/dual.ts";
+import { applyDualSettlement, proceedsLabelsChanged, settlementAppeared } from "./domain/dual.ts";
 import { migrateDoc, needsMigration } from "./domain/plan.ts";
 import type { Envelope } from "./domain/types.ts";
 import { idbGet, idbSet } from "./idb.ts";
 import { bookNeedsRefresh, mergePriceResult, refreshPrices, withRefreshLock } from "./prices.ts";
-import { savePreDualSettleBackup, savePreMigrationBackup } from "./storage.ts";
+import { savePreDualSettleBackup, savePreMigrationBackup, savePreProceedsLabelBackup } from "./storage.ts";
 
 declare global {
   interface Window {
@@ -54,7 +54,9 @@ async function refreshStored(force: boolean): Promise<void> {
       const merged = mergePriceResult(migrateDoc(latestRaw.doc), result.doc);
       const plan = applyDualSettlement(merged.plan, result.dualFixes, new Date(), result.bitcoin);
       const settled = plan === merged.plan ? merged : { ...merged, plan };
-      if (settlementAppeared(merged.plan, plan)) await savePreDualSettleBackup({ doc: merged, savedAt: latestRaw.savedAt || Date.now() });
+      const prior = { doc: merged, savedAt: latestRaw.savedAt || Date.now() };
+      if (settlementAppeared(merged.plan, plan)) await savePreDualSettleBackup(prior);
+      if (proceedsLabelsChanged(merged.plan, plan)) await savePreProceedsLabelBackup(prior);
       await idbSet("doc", { doc: settled, savedAt: Date.now() });
       const clients = await worker.clients.matchAll({ includeUncontrolled: true, type: "window" });
       for (const client of clients) client.postMessage({ type: "prices-updated" });

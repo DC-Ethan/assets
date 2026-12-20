@@ -5,7 +5,7 @@ import { insuranceTotals, type InsuranceTotals } from "./domain/insurance.ts";
 import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.ts";
 import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transferHoldings, type AdjustInput, type TransferInput } from "./domain/ledger.ts";
 import { localDate } from "./domain/money.ts";
-import { applyDualSettlement, settlementAppeared, type SettlementQuote } from "./domain/dual.ts";
+import { applyDualSettlement, proceedsLabelsChanged, settlementAppeared, type SettlementQuote } from "./domain/dual.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { rememberPage, parsePageRoute, type CryptoTab } from "./domain/route.ts";
@@ -15,7 +15,7 @@ import { BackupError } from "./domain/io.ts";
 import type { AssetGroup, AssetSection, Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
 import { mergePriceResult, refreshPrices, withRefreshLock, type Quote } from "./prices.ts";
 import { idbGet, idbSet } from "./idb.ts";
-import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, savePreDualSettleBackup, saveSyncBackup } from "./storage.ts";
+import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, savePreDualSettleBackup, savePreProceedsLabelBackup, saveSyncBackup } from "./storage.ts";
 import { syncBooks, syncPromptCopy } from "./sync/engine.ts";
 import { DEFAULT_SYNC_REPO, assertRepoTarget, fetchEncryptedBook, putEncryptedBook } from "./sync/github.ts";
 
@@ -177,7 +177,9 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   const replaceDoc = useCallback((next: Doc, quotes: readonly SettlementQuote[] = [], spot: Quote | null = null) => {
     if (readonly) return;
     const plan = applyDualSettlement(next.plan, quotes, new Date(), spot);
-    if (settlementAppeared(next.plan, plan)) void savePreDualSettleBackup({ doc: next, savedAt: savedAtRef.current || Date.now() });
+    const prior = { doc: next, savedAt: savedAtRef.current || Date.now() };
+    if (settlementAppeared(next.plan, plan)) void savePreDualSettleBackup(prior);
+    if (proceedsLabelsChanged(next.plan, plan)) void savePreProceedsLabelBackup(prior);
     const settled = plan === next.plan ? next : { ...next, plan };
     docRef.current = settled;
     setDoc(settled);

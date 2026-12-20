@@ -13,6 +13,9 @@ export const IDB_SYNC_BACKUP_KEY = "backup-pre-sync";
 /** Local book from immediately before the first dual-currency settlement. Never uploaded. */
 export const STORAGE_DUAL_BACKUP_KEY = "asset-plan.backup.pre-dual-settle";
 export const IDB_DUAL_BACKUP_KEY = "backup-pre-dual-settle";
+/** Local book from immediately before proceeds names and platforms are rewritten. Never uploaded. */
+export const STORAGE_PROCEEDS_BACKUP_KEY = "asset-plan.backup.pre-proceeds-label";
+export const IDB_PROCEEDS_BACKUP_KEY = "backup-pre-proceeds-label";
 export const IDB_NAME = "asset-plan";
 export const IDB_STORE = "kv";
 export const IDB_VERSION = 1;

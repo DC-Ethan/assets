@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { partitionHoldings } from "../domain/archive.ts";
 import { parseDec } from "../domain/decimal.ts";
 import { BLOCK_LABEL, dualView } from "../domain/dual.ts";
 import { curLabel, money, qtyText, signedPct } from "../domain/money.ts";
@@ -63,6 +64,28 @@ function amountText(raw: string, cur: Hold["cur"]): string {
   return money(Number(raw), cur);
 }
 
+function placeOf(hold: Hold): string {
+  if (hold.section === "stable") return hold.stable?.platform.trim() ?? "";
+  if (hold.section === "btc") return hold.platform?.trim() ?? "";
+  return "";
+}
+
+function rowMeta(hold: Hold): string {
+  const head = `${hold.settledFrom ? "双币结算 · " : ""}${hold.name && hold.ticker ? hold.name : sectionLabel(hold.section ?? "other")}`;
+  return [head, placeOf(hold), hold.priceError?.trim() ?? ""].filter(Boolean).join(" · ");
+}
+
+function ArchivedSection({ holds, children }: { holds: Hold[]; children: ReactNode }) {
+  if (holds.length === 0) return null;
+  return (
+    <details className="card px-4 py-3">
+      <summary className="cursor-pointer text-sm font-medium">已归档</summary>
+      <p className="mt-2 text-xs leading-5 text-muted">数量为 0，没有删除。展开后可以查看、修改或删除。把数量改成大于 0 会回到上面的列表。流水还在。</p>
+      <div className="mt-3 grid gap-3">{children}</div>
+    </details>
+  );
+}
+
 function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price: boolean; rowToggle?: boolean }) {
   const { openAsset, maskMoney } = usePlan();
   if (holds.length === 0) return <p className="card px-4 py-6 text-sm leading-6 text-muted">这一栏还是空的。添加之后，点一行可以看走势、逻辑和交易流水。</p>;
@@ -88,7 +111,7 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
               <tr key={hold.id} className="cursor-pointer border-t border-line hover:bg-paper" onClick={() => openAsset(hold.id)}>
                 <th className="px-3 py-3 text-left font-medium" scope="row">
                   <span className="block truncate">{hold.ticker || hold.name || "未命名"}</span>
-                  <span className="block truncate text-xs font-normal text-muted">{hold.settledFrom ? "双币结算 · " : ""}{hold.name && hold.ticker ? hold.name : sectionLabel(hold.section ?? "other")}{hold.priceError ? ` · ${hold.priceError}` : ""}</span>
+                  <span className="block whitespace-normal text-xs font-normal leading-5 text-muted">{rowMeta(hold)}</span>
                 </th>
                 <td className="px-2 py-3 text-right tabular">{shown(qtyText(hold.qty), maskMoney)}</td>
                 <td className="px-2 py-3 text-right tabular">{shown(costText(hold), maskMoney)}</td>
@@ -113,7 +136,7 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
               <div className="flex items-start justify-between gap-3">
                 <button type="button" className="min-w-0 flex-1 text-left" onClick={() => openAsset(hold.id)}>
                   <span className="block font-medium">{hold.ticker || hold.name || "未命名"}</span>
-                  <span className="mt-1 block text-xs text-muted">{hold.settledFrom ? "双币结算 · " : ""}{qtyLabel} {shown(qtyText(hold.qty), maskMoney)} · 成本 {shown(costText(hold), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</span>
+                  <span className="mt-1 block text-xs text-muted">{rowMeta(hold)} · {qtyLabel} {shown(qtyText(hold.qty), maskMoney)} · 成本 {shown(costText(hold), maskMoney)}{priced ? ` · 现价 ${money(Number(hold.px), hold.cur)}` : ""}</span>
                 </button>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="tabular text-sm">{shown(native.market == null ? "—" : money(native.market, hold.cur), maskMoney)}</span>
@@ -133,7 +156,7 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
 
 export function UsPage() {
   const { doc, addPosition, readonly } = usePlan();
-  const holds = doc.plan.holds.filter((hold) => hold.section === "us");
+  const { active, archived } = partitionHoldings(doc.plan.holds.filter((hold) => hold.section === "us"));
   return (
     <section className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -144,7 +167,10 @@ export function UsPage() {
         {readonly ? null : <Button onClick={() => addPosition("us")}>添加股票</Button>}
       </div>
       <GroupCount group="us" label="美股" />
-      <AssetTable holds={holds} price rowToggle />
+      {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的美股。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={active} price rowToggle />}
+      <ArchivedSection holds={archived}>
+        <AssetTable holds={archived} price rowToggle />
+      </ArchivedSection>
     </section>
   );
 }
@@ -227,15 +253,15 @@ function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
 export function CryptoPage() {
   const { doc, addPosition, readonly, cryptoTab, setCryptoTab } = usePlan();
   const tab = cryptoTab;
-  const holds = doc.plan.holds.filter((hold) => hold.section === tab);
-  const openDuals = holds.filter((hold) => dualView(hold).phase === "open");
-  const blockedDuals = holds.filter((hold) => dualView(hold).phase === "blocked");
-  const archivedDuals = holds.filter((hold) => dualView(hold).phase === "settled");
+  const { active, archived } = partitionHoldings(doc.plan.holds.filter((hold) => hold.section === tab));
+  const openDuals = active.filter((hold) => dualView(hold).phase === "open");
+  const blockedDuals = active.filter((hold) => dualView(hold).phase === "blocked");
+  const archivedDuals = active.filter((hold) => dualView(hold).phase === "settled");
   return (
     <section className="grid gap-4">
       <div>
         <h2 className="text-base font-medium">加密资产</h2>
-        <p className="mt-1 text-sm leading-6 text-muted">比特币跟公开行情。双币持有期间用手填收益率。到期日香港时间 16:00 后才按那一刻的比特币价格判断行权，并归入稳定币或比特币。调仓和记录都还在。</p>
+        <p className="mt-1 text-sm leading-6 text-muted">比特币跟公开行情。双币持有期间用手填收益率。到期日香港时间 16:00 后才按那一刻的比特币价格判断行权，并归入稳定币或比特币。归入的那一笔叫「比特币」或「USDC」，平台默认「交易所活期理财」。数量为 0 的收在「已归档」，记录还在。</p>
       </div>
       <GroupCount group="crypto" label="加密" />
       <div role="tablist" aria-label="加密分类" className="flex gap-2">
@@ -269,9 +295,17 @@ export function CryptoPage() {
             <p className="text-xs leading-5 text-muted">结算过的双币留在这里查看，不再计入进行中的双币。金额在归入的稳定币或比特币里。</p>
             <DualList holds={archivedDuals} empty="还没有归档的双币。" />
           </div>
+          <ArchivedSection holds={archived}>
+            <DualList holds={archived} empty="" />
+          </ArchivedSection>
         </div>
       ) : (
-        <AssetTable holds={holds} price={tab === "btc"} />
+        <>
+          {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的{tab === "btc" ? "比特币" : "稳定币"}。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={active} price={tab === "btc"} />}
+          <ArchivedSection key={tab} holds={archived}>
+            <AssetTable holds={archived} price={tab === "btc"} />
+          </ArchivedSection>
+        </>
       )}
     </section>
   );
@@ -280,9 +314,11 @@ export function CryptoPage() {
 export function CashPage() {
   const { doc, addPosition, readonly } = usePlan();
   const [transfer, setTransfer] = useState(false);
-  const holds = doc.plan.holds.filter((hold) => hold.section === "cash");
-  const usd = holds.filter((hold) => hold.cur === "USD");
-  const cny = holds.filter((hold) => hold.cur === "CNY");
+  const { active, archived } = partitionHoldings(doc.plan.holds.filter((hold) => hold.section === "cash"));
+  const usd = active.filter((hold) => hold.cur === "USD");
+  const cny = active.filter((hold) => hold.cur === "CNY");
+  const archivedUsd = archived.filter((hold) => hold.cur === "USD");
+  const archivedCny = archived.filter((hold) => hold.cur === "CNY");
   return (
     <section className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -299,9 +335,23 @@ export function CashPage() {
       </div>
       <GroupCount group="cash" label="现金" />
       <CashCurCount cur="USD" label="美元" />
-      <AssetTable holds={usd} price={false} />
+      {usd.length === 0 && archivedUsd.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的美元现金。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={usd} price={false} />}
       <CashCurCount cur="CNY" label="人民币" />
-      <AssetTable holds={cny} price={false} />
+      {cny.length === 0 && archivedCny.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的人民币现金。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={cny} price={false} />}
+      <ArchivedSection holds={archived}>
+        {archivedUsd.length > 0 ? (
+          <div className="grid gap-2">
+            <p className="text-xs text-muted">美元</p>
+            <AssetTable holds={archivedUsd} price={false} />
+          </div>
+        ) : null}
+        {archivedCny.length > 0 ? (
+          <div className="grid gap-2">
+            <p className="text-xs text-muted">人民币</p>
+            <AssetTable holds={archivedCny} price={false} />
+          </div>
+        ) : null}
+      </ArchivedSection>
       {transfer ? <TransferSheet onClose={() => setTransfer(false)} /> : null}
     </section>
   );
@@ -309,7 +359,7 @@ export function CashPage() {
 
 export function OtherPage() {
   const { doc, addPosition, readonly } = usePlan();
-  const holds = doc.plan.holds.filter((hold) => (hold.section ?? "other") === "other");
+  const { active, archived } = partitionHoldings(doc.plan.holds.filter((hold) => (hold.section ?? "other") === "other"));
   return (
     <section className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -320,7 +370,10 @@ export function OtherPage() {
         {readonly ? null : <Button onClick={() => addPosition("other")}>添加一笔</Button>}
       </div>
       <GroupCount group="other" label="其他" />
-      <AssetTable holds={holds} price rowToggle />
+      {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的其他持仓。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={active} price rowToggle />}
+      <ArchivedSection holds={archived}>
+        <AssetTable holds={archived} price rowToggle />
+      </ArchivedSection>
     </section>
   );
 }
