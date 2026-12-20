@@ -155,6 +155,11 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
             <Field label="名称">
               <TextInput value={hold.name} onChange={(event) => patchHold(hold.id, { name: event.target.value })} />
             </Field>
+            {hold.section === "btc" ? (
+              <Field label="平台" hint="存放位置。双币归入的比特币默认是交易所活期理财，改过之后会保留。">
+                <TextInput value={hold.platform ?? ""} placeholder="交易所活期理财" onChange={(event) => patchHold(hold.id, { platform: event.target.value })} />
+              </Field>
+            ) : null}
             {hold.section === "us" ? (
               <>
                 <Field label="代码" hint="字母、数字、点和横线。碎股直接填数量，例如 0.137。">

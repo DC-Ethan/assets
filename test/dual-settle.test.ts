@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { roundDec } from "../app/src/domain/decimal.ts";
-import { applyDualSettlement, btcParts, dualView, isDue, settlementAppeared, settlementStamp, willExercise } from "../app/src/domain/dual.ts";
+import { applyDualSettlement, btcParts, dualView, isDue, proceedsLabelsChanged, settlementAppeared, settlementStamp, willExercise } from "../app/src/domain/dual.ts";
 import { parseDec } from "../app/src/domain/decimal.ts";
 import { dualValue, nativeMarket } from "../app/src/domain/returns.ts";
 import { summarize } from "../app/src/domain/summary.ts";
 import type { Cur, DualTerms, Hold, Plan } from "../app/src/domain/types.ts";
+import { exportDoc, parseBackupText } from "../app/src/domain/io.ts";
 import { parseBitstampMinuteOpen, parseCoinbaseMinuteOpen, refreshPrices } from "../app/src/prices.ts";
-import type { Doc } from "../app/src/domain/types.ts";
+import { APP_ID, SCHEMA_VERSION, type Doc } from "../app/src/domain/types.ts";
 
 const NOW = new Date("2026-06-01T04:00:00Z");
 const PAST = "2020-06-01";
@@ -221,6 +222,120 @@ test("an adjustment on the settled row is kept until the dual terms change", () 
   const again = applyDualSettlement(tweaked, quote("150"), NOW);
   assert.equal(proceeds(again)?.qty, "999");
   assert.equal(again.holds.filter((row) => row.settledFrom).length, 1);
+});
+
+test("stablecoin proceeds are named USDC at 交易所活期理财, and bitcoin proceeds are named 比特币", () => {
+  const stablePlan = applyDualSettlement(book([dual("示例双币-1", "USD", { actual: "10", strike: "100", platform: "示例交易所" })]), quote("150"), NOW);
+  const stableRow = proceeds(stablePlan);
+  assert.equal(stableRow?.name, "USDC");
+  assert.notEqual(stableRow?.name, "示例双币-1");
+  assert.equal(stableRow?.stable?.platform, "交易所活期理财");
+  assert.notEqual(stableRow?.stable?.platform, "示例交易所");
+
+  const btcPlan = applyDualSettlement(book([dual("示例双币-1", "USD", { actual: "10", strike: "100", platform: "示例交易所" })]), quote("90"), NOW, { price: 100, via: "测试现价", asOf: null });
+  const btcRow = proceeds(btcPlan);
+  assert.equal(btcRow?.section, "btc");
+  assert.equal(btcRow?.name, "比特币");
+  assert.equal(btcRow?.platform, "交易所活期理财");
+  assert.equal(btcRow?.stable, undefined);
+
+  const yuan = applyDualSettlement(book([dual("示例双币-1", "CNY", { actual: "10", strike: "100", platform: "示例交易所" })]), quote("150"), NOW);
+  assert.equal(proceeds(yuan)?.name, "USDC");
+  assert.equal(proceeds(yuan)?.stable?.platform, "交易所活期理财");
+  assert.equal(proceeds(yuan)?.cur, "CNY");
+});
+
+test("a later edit of the proceeds name or platform is kept, including when the dual terms change", () => {
+  const plan = applyDualSettlement(book([dual("示例双币-1", "USD", { actual: "10", strike: "100", platform: "示例交易所" })]), quote("150"), NOW);
+  const id = proceeds(plan)?.id;
+  const renamed = {
+    ...plan,
+    holds: plan.holds.map((row) =>
+      row.id === id && row.stable
+        ? { ...row, name: "示例自定义", stable: { ...row.stable, platform: "示例冷钱包" } }
+        : row,
+    ),
+  };
+  const again = applyDualSettlement(renamed, quote("150"), NOW);
+  assert.equal(again, renamed);
+  assert.equal(proceeds(again)?.name, "示例自定义");
+  assert.equal(proceeds(again)?.stable?.platform, "示例冷钱包");
+
+  const repriced = applyDualSettlement(
+    {
+      ...renamed,
+      holds: renamed.holds.map((row) => (row.section === "dual" && row.dual ? { ...row, dual: { ...row.dual, actual: "20" } } : row)),
+    },
+    quote("150"),
+    NOW,
+  );
+  assert.equal(proceeds(repriced)?.name, "示例自定义");
+  assert.equal(proceeds(repriced)?.stable?.platform, "示例冷钱包");
+  assert.equal(proceeds(repriced)?.stable?.actualAmount, "200");
+
+  const flipped = applyDualSettlement(
+    {
+      ...renamed,
+      holds: renamed.holds.map((row) => (row.section === "dual" && row.dual ? { ...row, dual: { ...row.dual, strike: "200" } } : row)),
+    },
+    quote("150"),
+    NOW,
+    { price: 100, via: "测试现价", asOf: null },
+  );
+  assert.equal(proceeds(flipped)?.section, "btc");
+  assert.equal(proceeds(flipped)?.name, "示例自定义");
+  assert.equal(proceeds(flipped)?.platform, "示例冷钱包");
+});
+
+test("an automatic coin name follows the section when exercise flips", () => {
+  const plan = applyDualSettlement(book([dual("示例双币-1", "USD", { actual: "10", strike: "100", platform: "示例交易所" })]), quote("150"), NOW);
+  assert.equal(proceeds(plan)?.name, "USDC");
+  const flipped = applyDualSettlement(
+    {
+      ...plan,
+      holds: plan.holds.map((row) => (row.section === "dual" && row.dual ? { ...row, dual: { ...row.dual, strike: "200" } } : row)),
+    },
+    quote("150"),
+    NOW,
+    { price: 100, via: "测试现价", asOf: null },
+  );
+  assert.equal(proceeds(flipped)?.section, "btc");
+  assert.equal(proceeds(flipped)?.name, "比特币");
+  assert.equal(proceeds(flipped)?.platform, "交易所活期理财");
+});
+
+test("an old proceeds row still named like the parent dual, or 双币结算, is renamed on the next pass", () => {
+  const parent = dual("示例双币-1", "USD", { actual: "10", strike: "100", platform: "示例交易所" });
+  const settledPlan = applyDualSettlement(book([parent]), quote("150"), NOW);
+  const legacyNames = ["示例双币-1", "双币结算", ""];
+  for (const name of legacyNames) {
+    const legacy = {
+      ...settledPlan,
+      holds: settledPlan.holds.map((row) =>
+        row.settledFrom && row.stable ? { ...row, name, stable: { ...row.stable, platform: "示例交易所" } } : row,
+      ),
+    };
+    assert.equal(proceedsLabelsChanged(legacy, applyDualSettlement(legacy, quote("150"), NOW)), true);
+    const upgraded = applyDualSettlement(legacy, quote("150"), NOW);
+    assert.equal(proceeds(upgraded)?.name, "USDC");
+    assert.equal(proceeds(upgraded)?.stable?.platform, "交易所活期理财");
+    assert.equal(proceedsLabelsChanged(upgraded, applyDualSettlement(upgraded, quote("150"), NOW)), false);
+  }
+
+  const exercised = applyDualSettlement(book([dual("示例双币-1", "USD", { actual: "10", strike: "100", platform: "示例交易所" })]), quote("90"), NOW, { price: 100, via: "测试现价", asOf: null });
+  const oldBtc = {
+    ...exercised,
+    holds: exercised.holds.map((row) => (row.settledFrom ? { ...row, name: "双币结算", platform: "" } : row)),
+  };
+  const upgradedBtc = applyDualSettlement(oldBtc, quote("90"), NOW, { price: 100, via: "测试现价", asOf: null });
+  assert.equal(proceeds(upgradedBtc)?.name, "比特币");
+  assert.equal(proceeds(upgradedBtc)?.platform, "交易所活期理财");
+
+  const doc: Doc = { app: APP_ID, version: SCHEMA_VERSION, asOf: "2020-06-01", plan: upgradedBtc };
+  const imported = parseBackupText(exportDoc(doc, new Date("2020-06-02T00:00:00Z")));
+  const row = imported.doc.plan.holds.find((hold) => hold.settledFrom);
+  assert.equal(row?.name, "比特币");
+  assert.equal(row?.platform, "交易所活期理财");
 });
 
 test("minute parsers ignore a candle from any other minute", () => {
