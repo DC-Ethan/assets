@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { exportDoc, parseBackupText } from "../app/src/domain/io.ts";
 import { emptyDoc } from "../app/src/domain/plan.ts";
-import { APP_ID, type Doc } from "../app/src/domain/types.ts";
-import { SYNC_KDF_ITERATIONS, SyncCryptoError, SyncPasswordError, decryptPlain, docHash, encryptPlain, type SyncPlain } from "../app/src/sync/crypto.ts";
-import { decideSync, syncBooks, syncPromptCopy, type SyncChoice, type SyncPrompt } from "../app/src/sync/engine.ts";
+import { APP_ID, type Doc, type Envelope } from "../app/src/domain/types.ts";
+import { SYNC_KDF_ITERATIONS, SyncCryptoError, SyncPasswordError, decryptPlain, docHash, encryptPlain, userDocHash, type SyncPlain } from "../app/src/sync/crypto.ts";
+import { SYNC_POLL_MS, decideSync, syncBooks } from "../app/src/sync/engine.ts";
 import { DEFAULT_SYNC_REPO, assertRepoTarget, fetchEncryptedBook, putEncryptedBook } from "../app/src/sync/github.ts";
 
 const PASSWORD = "sync-password-demo";
@@ -67,39 +68,71 @@ function memoryGitHub() {
     events,
     fetchImpl,
     text: () => file?.text ?? "",
-    async seed(doc: Doc, savedAt: number, password = PASSWORD) {
-      const cipher = await encryptPlain({ app: APP_ID, savedAt, doc } satisfies SyncPlain, password, FAST_ITERATIONS);
+    async seed(doc: Doc, savedAt: number, password = PASSWORD, editedAt = savedAt) {
+      const cipher = await encryptPlain({ app: APP_ID, savedAt, editedAt, doc } satisfies SyncPlain, password, FAST_ITERATIONS);
       file = { sha: "blob-remote", text: JSON.stringify(cipher) };
     },
+    sha: () => file?.sha ?? "",
   };
 }
 
 async function run(options: {
   local: Doc;
   localSavedAt: number;
-  remote?: { doc: Doc; savedAt: number; password?: string } | null;
-  base?: { sha: string; hash: string } | null;
-  choose?: (prompt: SyncPrompt) => SyncChoice;
+  localEditedAt?: number;
+  remote?: { doc: Doc; savedAt: number; editedAt?: number; password?: string } | null;
+  base?: { sha: string; hash: string; userHash?: string } | null;
+  backups?: Envelope[];
 }) {
   const remoteStore = memoryGitHub();
-  if (options.remote) await remoteStore.seed(options.remote.doc, options.remote.savedAt, options.remote.password);
-  const prompts: SyncPrompt[] = [];
+  if (options.remote) await remoteStore.seed(options.remote.doc, options.remote.savedAt, options.remote.password, options.remote.editedAt ?? options.remote.savedAt);
+  const backups = options.backups ?? [];
   const result = await syncBooks({
-    getLocal: () => ({ doc: options.local, savedAt: options.localSavedAt }),
+    getLocal: () => ({ doc: options.local, savedAt: options.localSavedAt, editedAt: options.localEditedAt ?? options.localSavedAt }),
     password: PASSWORD,
     base: options.base ?? null,
     iterations: FAST_ITERATIONS,
     readRemote: () => fetchEncryptedBook({ owner: "demo-user", repo: DEFAULT_SYNC_REPO, token: TOKEN, fetchImpl: remoteStore.fetchImpl }),
     writeRemote: (text, sha) => putEncryptedBook({ owner: "demo-user", repo: DEFAULT_SYNC_REPO, token: TOKEN, text, sha, fetchImpl: remoteStore.fetchImpl }),
-    backup: async () => {
+    backup: async (local, replacedRemote) => {
       remoteStore.events.push("backup");
-    },
-    ask: async (prompt) => {
-      prompts.push(prompt);
-      return options.choose?.(prompt) ?? "cancel";
+      backups.push(local);
+      if (replacedRemote) backups.push(replacedRemote);
     },
   });
-  return { result, prompts, events: remoteStore.events, text: remoteStore.text() };
+  return { result, events: remoteStore.events, text: remoteStore.text(), sha: remoteStore.sha(), backups };
+}
+
+interface Device {
+  doc: Doc;
+  savedAt: number;
+  editedAt: number;
+  base: { sha: string; hash: string; userHash?: string } | null;
+  backups: Envelope[];
+}
+
+async function syncDevice(device: Device, remoteStore: ReturnType<typeof memoryGitHub>) {
+  const result = await syncBooks({
+    getLocal: () => ({ doc: device.doc, savedAt: device.savedAt, editedAt: device.editedAt }),
+    password: PASSWORD,
+    base: device.base,
+    iterations: FAST_ITERATIONS,
+    readRemote: () => fetchEncryptedBook({ owner: "demo-user", repo: DEFAULT_SYNC_REPO, token: TOKEN, fetchImpl: remoteStore.fetchImpl }),
+    writeRemote: (text, sha) => putEncryptedBook({ owner: "demo-user", repo: DEFAULT_SYNC_REPO, token: TOKEN, text, sha, fetchImpl: remoteStore.fetchImpl }),
+    backup: async (local, replacedRemote) => {
+      device.backups.push(local);
+      if (replacedRemote) device.backups.push(replacedRemote);
+    },
+  });
+  if (result.type === "downloaded") {
+    device.doc = result.doc;
+    device.savedAt = result.savedAt;
+    device.editedAt = result.editedAt;
+  }
+  if (result.type === "uploaded" || result.type === "downloaded" || result.type === "linked") {
+    device.base = { sha: result.sha, hash: result.hash, userHash: result.userHash };
+  }
+  return result;
 }
 
 test("encrypting DEMO_ETF decrypts with the same password and rejects the wrong one", async () => {
@@ -133,92 +166,75 @@ test("the production key derivation is PBKDF2-SHA-256 at the OWASP iteration cou
   await assert.rejects(() => decryptPlain(weak, PASSWORD), SyncCryptoError);
 });
 
-test("the first connection does not let a newer timestamp overwrite either side", () => {
-  const newerRemote = decideSync({
-    linked: false,
-    localHash: "baseline",
-    localSavedAt: 1_000,
-    base: null,
-    remote: { sha: "phone", hash: "phone-book", savedAt: 9_000 },
-  });
-  assert.equal(newerRemote.type, "ask");
-  if (newerRemote.type !== "ask") return;
-  assert.equal(newerRemote.prompt.kind, "first");
-  assert.equal(syncPromptCopy(newerRemote.prompt).confirmLabel, "以本机这份为准上传");
-  assert.equal(syncPromptCopy(newerRemote.prompt).altLabel, "改用仓库里的那份");
+function stamp(hash: string, userHash: string, editedAt: number, blank = false) {
+  return { hash, userHash, savedAt: editedAt, editedAt, blank };
+}
 
-  const newerLocal = decideSync({
+test("the first connection keeps a blank device from wiping a remote book, and otherwise takes the later edit", () => {
+  const blankDownloads = decideSync({
     linked: false,
-    localHash: "baseline",
-    localSavedAt: 9_000,
+    local: stamp("blank", "blank-user", 9_000, true),
     base: null,
-    remote: { sha: "phone", hash: "phone-book", savedAt: 1_000 },
+    remote: { sha: "phone", ...stamp("phone-book", "phone-user", 1_000) },
   });
-  assert.equal(newerLocal.type, "ask");
-  if (newerLocal.type === "ask") assert.equal(newerLocal.prompt.kind, "first");
+  assert.equal(blankDownloads.type, "download");
+
+  const laterLocal = decideSync({
+    linked: false,
+    local: stamp("local-book", "local-user", 9_000),
+    base: null,
+    remote: { sha: "phone", ...stamp("phone-book", "phone-user", 1_000) },
+  });
+  assert.equal(laterLocal.type, "upload");
+
+  const laterRemote = decideSync({
+    linked: false,
+    local: stamp("local-book", "local-user", 1_000),
+    base: null,
+    remote: { sha: "phone", ...stamp("phone-book", "phone-user", 9_000) },
+  });
+  assert.equal(laterRemote.type, "download");
 });
 
-test("after a baseline, only the side that changed is applied, and both sides ask", () => {
+test("after a baseline, only the side that changed is applied, and both sides keep the later edit", () => {
   const upload = decideSync({
     linked: true,
-    localHash: "edited",
-    localSavedAt: 100,
-    base: { sha: "sha-1", hash: "same" },
-    remote: { sha: "sha-1", hash: "same", savedAt: 99_000 },
+    local: stamp("edited", "edited-user", 100),
+    base: { sha: "sha-1", hash: "same", userHash: "same-user" },
+    remote: { sha: "sha-1", ...stamp("same", "same-user", 99_000) },
   });
   assert.equal(upload.type, "upload");
 
   const download = decideSync({
     linked: true,
-    localHash: "same",
-    localSavedAt: 99_000,
-    base: { sha: "sha-1", hash: "same" },
-    remote: { sha: "sha-2", hash: "other", savedAt: 100 },
+    local: stamp("same", "same-user", 99_000),
+    base: { sha: "sha-1", hash: "same", userHash: "same-user" },
+    remote: { sha: "sha-2", ...stamp("other", "other-user", 100) },
   });
   assert.equal(download.type, "download");
 
   const both = decideSync({
     linked: true,
-    localHash: "local-edit",
-    localSavedAt: 100,
-    base: { sha: "sha-1", hash: "base" },
-    remote: { sha: "sha-2", hash: "remote-edit", savedAt: 99_000 },
+    local: stamp("local-edit", "local-user", 100),
+    base: { sha: "sha-1", hash: "base", userHash: "base-user" },
+    remote: { sha: "sha-2", ...stamp("remote-edit", "remote-user", 99_000) },
   });
-  assert.equal(both.type, "ask");
-  if (both.type === "ask") assert.equal(both.prompt.kind, "conflict");
+  assert.equal(both.type, "download");
+  if (both.type === "download") assert.equal(both.keepRemote, true);
 });
 
-test("a newer remote book waits for an explicit upload on the first connection", async () => {
-  const cancelled = await run({
-    local: fictional("3"),
-    localSavedAt: 1_700_000_000_000,
-    remote: { doc: fictional("9"), savedAt: 1_800_000_000_000 },
-    choose: () => "cancel",
-  });
-  assert.equal(cancelled.result.type, "cancelled");
-  assert.equal(cancelled.prompts[0]?.kind, "first");
-  assert.ok((cancelled.prompts[0]?.remoteSavedAt ?? 0) > (cancelled.prompts[0]?.localSavedAt ?? 0));
-  assert.equal(cancelled.events.includes("backup"), false);
-  assert.equal(cancelled.events.includes("write"), false);
-
-  const uploaded = await run({
-    local: fictional("3"),
-    localSavedAt: 1_700_000_000_000,
-    remote: { doc: fictional("9"), savedAt: 1_800_000_000_000 },
-    choose: () => "upload",
-  });
+test("a first connection uploads into an empty private repo and a blank device downloads the remote book", async () => {
+  const uploaded = await run({ local: fictional("3"), localSavedAt: 5_000 });
   assert.equal(uploaded.result.type, "uploaded");
   assert.ok(uploaded.events.indexOf("backup") < uploaded.events.indexOf("write"));
-  const stored = await decryptPlain(JSON.parse(uploaded.text), PASSWORD, FAST_ITERATIONS);
-  assert.equal(stored.doc.plan.holds[0]?.qty, "3");
+  assert.equal(uploaded.text.includes(PASSWORD), false);
   assert.equal(uploaded.text.includes("DEMO_ETF"), false);
-  assert.equal(uploaded.text.includes(TOKEN), false);
 
+  const blank = emptyDoc(new Date("2020-01-15T00:00:00Z"));
   const adopted = await run({
-    local: fictional("3"),
-    localSavedAt: 1_900_000_000_000,
+    local: blank,
+    localSavedAt: 9_000,
     remote: { doc: fictional("9"), savedAt: 1_000 },
-    choose: () => "download",
   });
   assert.equal(adopted.result.type, "downloaded");
   if (adopted.result.type === "downloaded") assert.equal(adopted.result.doc.plan.holds[0]?.qty, "9");
@@ -226,23 +242,11 @@ test("a newer remote book waits for an explicit upload on the first connection",
   assert.equal(adopted.events.includes("write"), false);
 });
 
-test("an empty private repo is not uploaded until this device is chosen as the baseline", async () => {
-  const cancelled = await run({ local: fictional("3"), localSavedAt: 5_000, choose: () => "cancel" });
-  assert.equal(cancelled.result.type, "cancelled");
-  assert.equal(cancelled.prompts[0]?.kind, "first");
-  assert.equal(cancelled.prompts[0]?.remoteSavedAt, null);
-  assert.equal(cancelled.events.includes("write"), false);
-
-  const uploaded = await run({ local: fictional("3"), localSavedAt: 5_000, choose: () => "upload" });
-  assert.equal(uploaded.result.type, "uploaded");
-  assert.ok(uploaded.events.indexOf("backup") < uploaded.events.indexOf("write"));
-  assert.equal(uploaded.text.includes(PASSWORD), false);
-});
-
 test("a linked device uploads only a local change and downloads only a remote change", async () => {
   const original = fictional("3");
   const hash = await docHash(original);
-  const base = { sha: "blob-remote", hash };
+  const userHash = await userDocHash(original);
+  const base = { sha: "blob-remote", hash, userHash };
 
   const uploaded = await run({
     local: fictional("4"),
@@ -250,7 +254,6 @@ test("a linked device uploads only a local change and downloads only a remote ch
     remote: { doc: original, savedAt: 99_000 },
     base,
   });
-  assert.equal(uploaded.prompts.length, 0);
   assert.equal(uploaded.result.type, "uploaded");
   assert.ok(uploaded.events.indexOf("backup") < uploaded.events.indexOf("write"));
   const stored = await decryptPlain(JSON.parse(uploaded.text), PASSWORD, FAST_ITERATIONS);
@@ -262,27 +265,141 @@ test("a linked device uploads only a local change and downloads only a remote ch
     remote: { doc: fictional("8"), savedAt: 100 },
     base,
   });
-  assert.equal(downloaded.prompts.length, 0);
   assert.equal(downloaded.result.type, "downloaded");
   if (downloaded.result.type === "downloaded") assert.equal(downloaded.result.doc.plan.holds[0]?.qty, "8");
   assert.equal(downloaded.events.includes("backup"), true);
   assert.equal(downloaded.events.includes("write"), false);
 });
 
-test("both sides changing asks before anything is overwritten", async () => {
-  const hash = await docHash(fictional("3"));
-  const asked = await run({
+test("both sides changing never asks and keeps the later fictional book, with the replaced copy backed up", async () => {
+  const original = fictional("3");
+  const hash = await docHash(original);
+  const userHash = await userDocHash(original);
+  const backups: Envelope[] = [];
+  const keptRemote = await run({
     local: fictional("4"),
     localSavedAt: 1_000,
-    remote: { doc: fictional("8"), savedAt: 9_000_000_000_000 },
-    base: { sha: "blob-remote", hash },
-    choose: () => "cancel",
+    localEditedAt: 1_000,
+    remote: { doc: fictional("8"), savedAt: 9_000, editedAt: 9_000 },
+    base: { sha: "blob-remote", hash, userHash },
+    backups,
   });
-  assert.equal(asked.result.type, "cancelled");
-  assert.equal(asked.prompts[0]?.kind, "conflict");
-  assert.equal(syncPromptCopy(asked.prompts[0]!).confirmLabel, "保留本机并上传");
-  assert.equal(asked.events.includes("backup"), false);
-  assert.equal(asked.events.includes("write"), false);
+  assert.equal(keptRemote.result.type, "downloaded");
+  if (keptRemote.result.type === "downloaded") assert.equal(keptRemote.result.doc.plan.holds[0]?.qty, "8");
+  assert.equal(keptRemote.events.includes("backup"), true);
+  assert.equal(keptRemote.events.includes("write"), false);
+  assert.equal(backups[0]?.doc.plan.holds[0]?.qty, "4");
+
+  const laterLocalBackups: Envelope[] = [];
+  const keptLocal = await run({
+    local: fictional("4"),
+    localSavedAt: 9_000,
+    localEditedAt: 9_000,
+    remote: { doc: fictional("8"), savedAt: 1_000, editedAt: 1_000 },
+    base: { sha: "blob-remote", hash, userHash },
+    backups: laterLocalBackups,
+  });
+  assert.equal(keptLocal.result.type, "uploaded");
+  const stored = await decryptPlain(JSON.parse(keptLocal.text), PASSWORD, FAST_ITERATIONS);
+  assert.equal(stored.doc.plan.holds[0]?.qty, "4");
+  assert.equal(laterLocalBackups.some((row) => row.doc.plan.holds[0]?.qty === "4"), true);
+  assert.equal(laterLocalBackups.some((row) => row.doc.plan.holds[0]?.qty === "8"), true);
+});
+
+test("one device editing a fictional book is applied on the other device without a confirmation", async () => {
+  const remoteStore = memoryGitHub();
+  const start = fictional("3");
+  const phone: Device = { doc: start, savedAt: 1_000, editedAt: 1_000, base: null, backups: [] };
+  const laptop: Device = { doc: emptyDoc(new Date("2020-01-15T00:00:00Z")), savedAt: 1_100, editedAt: 1_100, base: null, backups: [] };
+
+  assert.equal((await syncDevice(phone, remoteStore)).type, "uploaded");
+  assert.equal((await syncDevice(laptop, remoteStore)).type, "downloaded");
+  assert.equal(laptop.doc.plan.holds[0]?.qty, "3");
+
+  phone.doc = fictional("6");
+  phone.savedAt = 2_000;
+  phone.editedAt = 2_000;
+  assert.equal((await syncDevice(phone, remoteStore)).type, "uploaded");
+  assert.equal((await syncDevice(laptop, remoteStore)).type, "downloaded");
+  assert.equal(laptop.doc.plan.holds[0]?.qty, "6");
+  assert.equal(phone.doc.plan.holds[0]?.qty, laptop.doc.plan.holds[0]?.qty);
+
+  laptop.doc = fictional("7");
+  laptop.savedAt = 3_000;
+  laptop.editedAt = 3_000;
+  assert.equal((await syncDevice(laptop, remoteStore)).type, "uploaded");
+  assert.equal((await syncDevice(phone, remoteStore)).type, "downloaded");
+  assert.equal(phone.doc.plan.holds[0]?.qty, "7");
+  assert.equal(laptop.doc.plan.holds[0]?.name, "DEMO_ETF");
+});
+
+test("when both devices edit, they converge on the later book and keep the replaced copy in a local backup", async () => {
+  const remoteStore = memoryGitHub();
+  const start = fictional("3");
+  const phone: Device = { doc: start, savedAt: 1_000, editedAt: 1_000, base: null, backups: [] };
+  const laptop: Device = { doc: start, savedAt: 1_000, editedAt: 1_000, base: null, backups: [] };
+  await syncDevice(phone, remoteStore);
+  await syncDevice(laptop, remoteStore);
+
+  phone.doc = fictional("4");
+  phone.savedAt = 2_000;
+  phone.editedAt = 2_000;
+  laptop.doc = fictional("8");
+  laptop.savedAt = 3_000;
+  laptop.editedAt = 3_000;
+
+  const phoneFirst = await syncDevice(phone, remoteStore);
+  assert.equal(phoneFirst.type, "uploaded");
+  const laptopConflict = await syncDevice(laptop, remoteStore);
+  assert.equal(laptopConflict.type, "uploaded");
+  assert.equal(laptop.backups.some((row) => row.doc.plan.holds[0]?.qty === "4"), true);
+  const phoneCatchUp = await syncDevice(phone, remoteStore);
+  assert.equal(phoneCatchUp.type, "downloaded");
+  assert.equal(phone.doc.plan.holds[0]?.qty, "8");
+  assert.equal(laptop.doc.plan.holds[0]?.qty, "8");
+  assert.equal(phone.backups.some((row) => row.doc.plan.holds[0]?.qty === "4"), true);
+});
+
+test("importing a fictional JSON book uploads it so the other device receives the same holdings", async () => {
+  const remoteStore = memoryGitHub();
+  const start = fictional("3");
+  const phone: Device = { doc: start, savedAt: 1_000, editedAt: 1_000, base: null, backups: [] };
+  const laptop: Device = { doc: start, savedAt: 1_000, editedAt: 1_000, base: null, backups: [] };
+  await syncDevice(phone, remoteStore);
+  await syncDevice(laptop, remoteStore);
+
+  const imported = parseBackupText(exportDoc(fictional("11"), new Date("2020-06-02T00:00:00Z")));
+  laptop.doc = imported.doc;
+  laptop.savedAt = 4_000;
+  laptop.editedAt = 4_000;
+  assert.equal((await syncDevice(laptop, remoteStore)).type, "uploaded");
+  assert.equal((await syncDevice(phone, remoteStore)).type, "downloaded");
+  assert.equal(phone.doc.plan.holds[0]?.qty, "11");
+  assert.equal(laptop.doc.plan.holds[0]?.qty, "11");
+  const stored = await decryptPlain(JSON.parse(remoteStore.text()), PASSWORD, FAST_ITERATIONS);
+  assert.equal(stored.doc.plan.holds[0]?.qty, "11");
+  assert.equal(remoteStore.text().includes("DEMO_ETF"), false);
+});
+
+test("an automatic price refresh does not hide a holding edit from the other device", async () => {
+  const original = fictional("3");
+  original.plan.holds[0] = { ...original.plan.holds[0]!, priceMode: "auto", ticker: "DEMO_ETF" };
+  const priced = fictional("3");
+  priced.plan.holds[0] = { ...priced.plan.holds[0]!, priceMode: "auto", ticker: "DEMO_ETF", px: "9", lastPriceAt: "2020-01-16T00:00:00Z" };
+  const hash = await docHash(original);
+  const userHash = await userDocHash(original);
+  assert.equal(await userDocHash(priced), userHash);
+  assert.notEqual(await docHash(priced), hash);
+
+  const downloaded = await run({
+    local: priced,
+    localSavedAt: 9_000,
+    localEditedAt: 1_000,
+    remote: { doc: fictional("8"), savedAt: 2_000, editedAt: 2_000 },
+    base: { sha: "blob-remote", hash, userHash },
+  });
+  assert.equal(downloaded.result.type, "downloaded");
+  if (downloaded.result.type === "downloaded") assert.equal(downloaded.result.doc.plan.holds[0]?.qty, "8");
 });
 
 test("the wrong sync password changes nothing", async () => {
@@ -296,7 +413,6 @@ test("the wrong sync password changes nothing", async () => {
   if (wrong.result.type === "error") assert.match(wrong.result.message, /密码/);
   assert.equal(wrong.events.includes("backup"), false);
   assert.equal(wrong.events.includes("write"), false);
-  assert.equal(wrong.prompts.length, 0);
 });
 
 test("sync requests stay on the GitHub API for the private repo the user named", async () => {
@@ -366,4 +482,14 @@ test("the public repo does not contain an access token or plaintext demo holding
   assert.match(session, /delete next\.syncToken/);
   assert.match(session, /delete next\.syncPassword/);
   assert.doesNotMatch(session, /iterations:/);
+  assert.doesNotMatch(session, /syncPromptCopy/);
+  assert.match(session, /SYNC_POLL_MS/);
+  assert.match(session, /setInterval/);
+  assert.match(session, /saveLabel !== "已保存在这台设备"/);
+  assert.match(session, /replaceDoc\(parsed\.doc\)/);
+  assert.match(session, /replaceDoc\(\{ \.\.\.docRef\.current, plan: merged\.plan \}\)/);
+  assert.equal(SYNC_POLL_MS, 15_000);
+  const engine = readFileSync(path.join(root, "app/src/sync/engine.ts"), "utf8");
+  assert.doesNotMatch(engine, /input\.ask|SyncPrompt|syncPromptCopy/);
+  assert.doesNotMatch(ui, /会先问你留哪边/);
 });

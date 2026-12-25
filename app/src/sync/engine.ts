@@ -1,82 +1,115 @@
 import { APP_ID, type Doc, type Envelope } from "../domain/types.ts";
-import { SYNC_KDF_ITERATIONS, SyncCryptoError, SyncPasswordError, decryptPlain, docHash, encryptPlain, parseCipherFile, type SyncPlain } from "./crypto.ts";
+import { SYNC_KDF_ITERATIONS, SyncCryptoError, SyncPasswordError, decryptPlain, docHash, encryptPlain, isBlankBook, parseCipherFile, userDocHash, type SyncPlain } from "./crypto.ts";
 import { SyncError, SyncRemoteMoved, type RemoteFile } from "./github.ts";
+
+/** How often a visible page checks the private repo for another device's upload. */
+export const SYNC_POLL_MS = 15_000;
 
 export interface LocalBook {
   doc: Doc;
   savedAt: number;
+  editedAt: number;
 }
 
 export interface SyncBase {
   sha: string;
   hash: string;
-}
-
-export type SyncChoice = "upload" | "download" | "cancel";
-
-export interface SyncPrompt {
-  kind: "first" | "conflict" | "remote-missing";
-  localSavedAt: number;
-  remoteSavedAt: number | null;
-  localChanged: boolean;
+  userHash?: string;
 }
 
 export type SyncDecision =
   | { type: "noop" }
   | { type: "link"; sha: string; hash: string }
-  | { type: "upload"; remoteSha?: string }
-  | { type: "download" }
-  | { type: "ask"; prompt: SyncPrompt; remoteSha?: string };
+  | { type: "upload"; remoteSha?: string; keepRemote?: boolean }
+  | { type: "download"; keepRemote?: boolean };
+
+interface BookStamp {
+  hash: string;
+  userHash: string;
+  savedAt: number;
+  editedAt: number;
+  blank: boolean;
+}
+
+function revisionOf(book: { editedAt: number; savedAt: number }): number {
+  if (book.editedAt > 0) return book.editedAt;
+  return book.savedAt > 0 ? book.savedAt : 0;
+}
+
+/** Later user edit wins. Equal times fall back to the content hash so every device picks the same book. */
+function localWinsConflict(local: BookStamp, remote: BookStamp): boolean {
+  const localRev = revisionOf(local);
+  const remoteRev = revisionOf(remote);
+  if (localRev !== remoteRev) return localRev > remoteRev;
+  if (local.userHash !== remote.userHash) return local.userHash > remote.userHash;
+  return local.hash >= remote.hash;
+}
 
 /**
- * Decide how two books relate.
- * The first connection never picks a winner from savedAt: a newer clock on another device must not replace the baseline.
- * After a baseline exists, a one-sided content change is the newer copy. Both sides changing asks.
+ * Decide how two books relate. Never asks the user.
+ * A blank first connection downloads a remote book so a newly opened device cannot wipe the baseline.
+ * After a baseline, a one-sided user-data change is applied. Both sides changing keeps the later edit.
  */
 export function decideSync(input: {
   linked: boolean;
-  localHash: string;
-  localSavedAt: number;
+  local: BookStamp;
   base: SyncBase | null;
-  remote: { sha: string; hash: string; savedAt: number } | null;
+  remote: (BookStamp & { sha: string }) | null;
 }): SyncDecision {
-  const { localHash, localSavedAt, remote } = input;
+  const { local, remote } = input;
   const base = input.linked ? input.base : null;
+
   if (!base) {
-    if (!remote) return { type: "ask", prompt: { kind: "first", localSavedAt, remoteSavedAt: null, localChanged: true } };
-    if (remote.hash === localHash) return { type: "link", sha: remote.sha, hash: remote.hash };
-    return {
-      type: "ask",
-      prompt: { kind: "first", localSavedAt, remoteSavedAt: remote.savedAt, localChanged: true },
-      remoteSha: remote.sha,
-    };
+    if (!remote) return { type: "upload" };
+    if (remote.hash === local.hash) return { type: "link", sha: remote.sha, hash: remote.hash };
+    if (local.blank && !remote.blank) return { type: "download" };
+    if (!local.blank && remote.blank) return { type: "upload", remoteSha: remote.sha, keepRemote: true };
+    const winner = localWinsConflict(local, remote) ? "upload" : "download";
+    return winner === "upload"
+      ? { type: "upload", remoteSha: remote.sha, keepRemote: true }
+      : { type: "download", keepRemote: true };
   }
 
-  const localChanged = localHash !== base.hash;
-  if (!remote) return { type: "ask", prompt: { kind: "remote-missing", localSavedAt, remoteSavedAt: null, localChanged } };
+  if (!remote) return { type: "upload" };
 
-  const remoteChanged = remote.hash !== base.hash;
-  if (!localChanged && !remoteChanged) {
+  const localUserChanged = base.userHash ? local.userHash !== base.userHash : local.hash !== base.hash;
+  const remoteUserChanged = base.userHash ? remote.userHash !== base.userHash : remote.hash !== base.hash;
+
+  if (local.userHash === remote.userHash) {
+    if (local.hash === remote.hash) {
+      if (remote.sha !== base.sha || local.hash !== base.hash) return { type: "link", sha: remote.sha, hash: remote.hash };
+      return { type: "noop" };
+    }
+    if (!localUserChanged && !remoteUserChanged) {
+      if (remote.sha !== base.sha) return { type: "link", sha: remote.sha, hash: remote.hash };
+      return { type: "noop" };
+    }
+    return localWinsConflict(local, remote)
+      ? { type: "upload", remoteSha: remote.sha, keepRemote: true }
+      : { type: "download", keepRemote: true };
+  }
+
+  if (!localUserChanged && remoteUserChanged) return { type: "download" };
+  if (localUserChanged && !remoteUserChanged) return { type: "upload", remoteSha: remote.sha };
+  if (!localUserChanged && !remoteUserChanged) {
     if (remote.sha !== base.sha) return { type: "link", sha: remote.sha, hash: remote.hash };
     return { type: "noop" };
   }
-  if (localChanged && !remoteChanged) return { type: "upload", remoteSha: remote.sha };
-  if (!localChanged && remoteChanged) return { type: "download" };
-  return {
-    type: "ask",
-    prompt: { kind: "conflict", localSavedAt, remoteSavedAt: remote.savedAt, localChanged: true },
-    remoteSha: remote.sha,
-  };
+
+  return localWinsConflict(local, remote)
+    ? { type: "upload", remoteSha: remote.sha, keepRemote: true }
+    : { type: "download", keepRemote: true };
 }
 
 export type SyncResult =
   | { type: "noop"; message: string }
-  | { type: "linked"; sha: string; hash: string; message: string }
-  | { type: "uploaded"; sha: string; hash: string; message: string }
-  | { type: "downloaded"; doc: Doc; sha: string; hash: string; message: string }
-  | { type: "cancelled"; message: string }
+  | { type: "linked"; sha: string; hash: string; userHash: string; message: string }
+  | { type: "uploaded"; sha: string; hash: string; userHash: string; message: string }
+  | { type: "downloaded"; doc: Doc; sha: string; hash: string; userHash: string; editedAt: number; savedAt: number; message: string }
   | { type: "error"; message: string }
   | { type: "stale" };
+
+type SyncAttempt = SyncResult | { type: "retry" };
 
 export interface SyncInput {
   getLocal: () => LocalBook;
@@ -84,21 +117,20 @@ export interface SyncInput {
   base: SyncBase | null;
   readRemote: () => Promise<RemoteFile | null>;
   writeRemote: (text: string, sha: string | undefined) => Promise<{ sha: string }>;
-  backup: (envelope: Envelope) => Promise<void>;
-  ask: (prompt: SyncPrompt) => Promise<SyncChoice>;
+  backup: (local: Envelope, replacedRemote?: Envelope) => Promise<void>;
   stillCurrent?: () => boolean;
   /**
    * Encryption cost for this call, also the lowest PBKDF2 count accepted when decrypting.
    * Production omits it and uses {@link SYNC_KDF_ITERATIONS}.
    */
   iterations?: number;
-  retried?: boolean;
 }
 
 interface OpenedRemote {
   sha: string;
   plain: SyncPlain;
   hash: string;
+  userHash: string;
 }
 
 function alive(input: SyncInput): boolean {
@@ -109,43 +141,22 @@ function savedAtOf(local: LocalBook): number {
   return local.savedAt > 0 ? local.savedAt : Date.now();
 }
 
-export function syncPromptCopy(prompt: SyncPrompt): { title: string; body: string; confirmLabel: string; altLabel?: string } {
-  const local = `本机保存时间：${formatSyncTime(prompt.localSavedAt)}。`;
-  if (prompt.kind === "first") {
-    const remote = prompt.remoteSavedAt == null
-      ? "私有仓库里还没有加密账本。"
-      : `仓库里那份的保存时间：${formatSyncTime(prompt.remoteSavedAt)}。不会因为这份时间较新就自动覆盖。`;
-    return {
-      title: "首次同步",
-      body: `这是这台设备第一次连接私有仓库。不会因为另一台设备的修改时间较新，就自动覆盖基准。\n\n${local}\n${remote}\n\n要以这台设备上的账本作为基准，请选「以本机这份为准上传」。如果基准已经由另一台设备上传，请改用仓库里的那份。\n\n覆盖任何一端之前，会先把当前本机账本备份在这台设备上。`,
-      confirmLabel: "以本机这份为准上传",
-      altLabel: prompt.remoteSavedAt == null ? undefined : "改用仓库里的那份",
-    };
-  }
-  if (prompt.kind === "conflict") {
-    return {
-      title: "两边都改过",
-      body: `上次同步之后，这台设备和私有仓库都有修改。请选择保留哪一边，不会自动覆盖。\n\n${local}\n仓库保存时间：${formatSyncTime(prompt.remoteSavedAt ?? 0)}。\n\n覆盖本机之前会先在这台设备留一份备份。`,
-      confirmLabel: "保留本机并上传",
-      altLabel: "保留仓库里的",
-    };
-  }
-  const changed = prompt.localChanged ? "本机也有修改。" : "本机没有新的修改。";
+function editedAtOf(local: LocalBook): number {
+  if (local.editedAt > 0) return local.editedAt;
+  return savedAtOf(local);
+}
+
+async function stampOf(doc: Doc, savedAt: number, editedAt: number): Promise<BookStamp> {
   return {
-    title: "仓库里没有加密账本",
-    body: `上次同步之后，私有仓库里的加密文件不见了。${changed}本机不会被自动清空。\n\n${local}\n\n可以重新以本机这份上传。上传前会先在本机留一份备份。`,
-    confirmLabel: "以本机这份为准上传",
+    hash: await docHash(doc),
+    userHash: await userDocHash(doc),
+    savedAt,
+    editedAt,
+    blank: isBlankBook(doc),
   };
 }
 
-export function formatSyncTime(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return "还没有保存时间";
-  const date = new Date(ms);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-async function openRemote(file: RemoteFile | null, input: SyncInput): Promise<OpenedRemote | null | SyncResult> {
+async function openRemote(file: RemoteFile | null, input: SyncInput): Promise<OpenedRemote | null | SyncAttempt> {
   if (!file) return null;
   let cipher;
   try {
@@ -155,7 +166,7 @@ async function openRemote(file: RemoteFile | null, input: SyncInput): Promise<Op
   }
   try {
     const plain = await decryptPlain(cipher, input.password, input.iterations ?? SYNC_KDF_ITERATIONS);
-    return { sha: file.sha, plain, hash: await docHash(plain.doc) };
+    return { sha: file.sha, plain, hash: await docHash(plain.doc), userHash: await userDocHash(plain.doc) };
   } catch (error) {
     if (error instanceof SyncPasswordError) return { type: "error", message: error.message };
     if (error instanceof SyncCryptoError) return { type: "error", message: error.message };
@@ -163,88 +174,103 @@ async function openRemote(file: RemoteFile | null, input: SyncInput): Promise<Op
   }
 }
 
-function isResult(value: OpenedRemote | null | SyncResult): value is SyncResult {
+function isResult(value: OpenedRemote | null | SyncAttempt): value is SyncAttempt {
   return !!value && "type" in value;
 }
 
-async function backupFirst(input: SyncInput, book: LocalBook): Promise<string | null> {
+async function backupFirst(input: SyncInput, book: LocalBook, replacedRemote?: Envelope): Promise<string | null> {
   try {
-    await input.backup({ doc: book.doc, savedAt: book.savedAt });
+    await input.backup({ doc: book.doc, savedAt: book.savedAt, editedAt: book.editedAt }, replacedRemote);
     return null;
   } catch {
     return "没能在本机留下备份，因此没有覆盖。";
   }
 }
 
-async function upload(input: SyncInput, book: LocalBook, hash: string, remoteSha: string | undefined, message: string): Promise<SyncResult> {
+function remoteEnvelope(remote: OpenedRemote): Envelope {
+  return {
+    doc: remote.plain.doc,
+    savedAt: remote.plain.savedAt,
+    editedAt: remote.plain.editedAt ?? remote.plain.savedAt,
+  };
+}
+
+async function upload(input: SyncInput, book: LocalBook, hash: string, userHash: string, remoteSha: string | undefined, remote: OpenedRemote | null, keepRemote: boolean, message: string): Promise<SyncAttempt> {
   if (!alive(input)) return { type: "stale" };
-  const failed = await backupFirst(input, book);
+  const failed = await backupFirst(input, book, keepRemote && remote ? remoteEnvelope(remote) : undefined);
   if (failed) return { type: "error", message: failed };
-  const cipher = await encryptPlain({ app: APP_ID, savedAt: book.savedAt, doc: book.doc }, input.password, input.iterations ?? SYNC_KDF_ITERATIONS);
+  const cipher = await encryptPlain(
+    { app: APP_ID, savedAt: book.savedAt, editedAt: book.editedAt, doc: book.doc },
+    input.password,
+    input.iterations ?? SYNC_KDF_ITERATIONS,
+  );
   if (!alive(input)) return { type: "stale" };
   const latest = await docHash(input.getLocal().doc);
-  if (latest !== hash) return { type: "error", message: "加密期间本机账本又有修改，没有上传。请再比对一次。" };
+  if (latest !== hash) return { type: "retry" };
   const written = await input.writeRemote(JSON.stringify(cipher), remoteSha);
-  return { type: "uploaded", sha: written.sha, hash, message };
+  return { type: "uploaded", sha: written.sha, hash, userHash, message };
 }
 
-async function download(input: SyncInput, book: LocalBook, localHash: string, remote: OpenedRemote, message: string): Promise<SyncResult> {
+async function download(input: SyncInput, book: LocalBook, localHash: string, remote: OpenedRemote, keepRemote: boolean, message: string): Promise<SyncAttempt> {
   if (!alive(input)) return { type: "stale" };
   const latest = await docHash(input.getLocal().doc);
-  if (latest !== localHash) return { type: "error", message: "比对期间本机账本又有修改，没有覆盖本机。" };
-  const failed = await backupFirst(input, book);
+  if (latest !== localHash) return { type: "retry" };
+  const failed = await backupFirst(input, book, keepRemote ? remoteEnvelope(remote) : undefined);
   if (failed) return { type: "error", message: failed };
-  return { type: "downloaded", doc: remote.plain.doc, sha: remote.sha, hash: remote.hash, message };
+  return {
+    type: "downloaded",
+    doc: remote.plain.doc,
+    sha: remote.sha,
+    hash: remote.hash,
+    userHash: remote.userHash,
+    editedAt: remote.plain.editedAt ?? remote.plain.savedAt,
+    savedAt: remote.plain.savedAt,
+    message,
+  };
 }
 
-async function act(input: SyncInput, remote: OpenedRemote | null): Promise<SyncResult> {
+async function act(input: SyncInput, remote: OpenedRemote | null): Promise<SyncAttempt> {
   if (!alive(input)) return { type: "stale" };
   const local = input.getLocal();
-  const book = { doc: local.doc, savedAt: savedAtOf(local) };
-  const localHash = await docHash(book.doc);
+  const book = { doc: local.doc, savedAt: savedAtOf(local), editedAt: editedAtOf(local) };
+  const localStamp = await stampOf(book.doc, book.savedAt, book.editedAt);
   const decision = decideSync({
     linked: input.base != null,
-    localHash,
-    localSavedAt: book.savedAt,
+    local: localStamp,
     base: input.base,
-    remote: remote ? { sha: remote.sha, hash: remote.hash, savedAt: remote.plain.savedAt } : null,
+    remote: remote
+      ? {
+          sha: remote.sha,
+          hash: remote.hash,
+          userHash: remote.userHash,
+          savedAt: remote.plain.savedAt,
+          editedAt: remote.plain.editedAt ?? remote.plain.savedAt,
+          blank: isBlankBook(remote.plain.doc),
+        }
+      : null,
   });
   if (!alive(input)) return { type: "stale" };
 
   if (decision.type === "noop") return { type: "noop", message: "两边都没有新的修改。" };
   if (decision.type === "link") {
-    return { type: "linked", sha: decision.sha, hash: decision.hash, message: "本机和仓库里的账本相同，已记下同步基准。没有覆盖任何一边。" };
+    return { type: "linked", sha: decision.sha, hash: decision.hash, userHash: remote?.userHash ?? localStamp.userHash, message: "本机和仓库里的账本相同，已记下同步基准。没有覆盖任何一边。" };
   }
   if (decision.type === "upload") {
-    return upload(input, book, localHash, decision.remoteSha, "只有本机改过，已把较新的这份加密上传。覆盖前已在本机留了备份。");
-  }
-  if (decision.type === "download") {
-    if (!remote) return { type: "error", message: "仓库里没有可恢复的账本，本机没有改。" };
-    return download(input, book, localHash, remote, "只有仓库改过，已用较新的那份替换本机。覆盖前已在本机留了备份。");
-  }
-
-  const choice = await input.ask(decision.prompt);
-  if (!alive(input)) return { type: "stale" };
-  if (choice === "cancel") return { type: "cancelled", message: "已取消。本机和仓库都没有改。" };
-  const fresh = input.getLocal();
-  const freshBook = { doc: fresh.doc, savedAt: savedAtOf(fresh) };
-  if ((await docHash(freshBook.doc)) !== localHash) {
-    return { type: "error", message: "选择期间本机账本又有修改，没有上传，也没有覆盖本机。请再比对一次。" };
-  }
-  if (choice === "upload") {
-    const message = decision.prompt.kind === "conflict"
-      ? "已按你的选择保留本机并加密上传。覆盖前已在本机留了备份。"
-      : "已按你的选择，以本机这份为准写入私有仓库。仓库里只有密文。覆盖前已在本机留了备份。";
-    return upload(input, freshBook, localHash, decision.remoteSha, message);
+    const conflict = decision.keepRemote === true;
+    const message = conflict
+      ? "两边都改过，已按较晚的修改时间保留这一份并加密上传。被替换的本机账本和仓库账本都已备份在这台设备上。"
+      : "本机有更新，已加密上传。覆盖前已在本机留了备份。";
+    return upload(input, book, localStamp.hash, localStamp.userHash, decision.remoteSha, remote, conflict, message);
   }
   if (!remote) return { type: "error", message: "仓库里没有可恢复的账本，本机没有改。" };
-  const message = decision.prompt.kind === "conflict"
-    ? "已按你的选择保留仓库里的那份。覆盖前的本机账本已备份在这台设备上。"
-    : "已按你的选择改用仓库里的账本。覆盖前的本机账本已备份在这台设备上。";
-  return download(input, freshBook, localHash, remote, message);
+  const conflict = decision.keepRemote === true;
+  const message = conflict
+    ? "两边都改过，已按较晚的修改时间改用仓库里的那份。覆盖前的本机账本已备份在这台设备上。"
+    : "仓库里有更新，已用那份替换本机。覆盖前已在本机留了备份。";
+  return download(input, book, localStamp.hash, remote, conflict, message);
 }
 
-async function syncOnce(input: SyncInput): Promise<SyncResult> {
+async function syncOnce(input: SyncInput): Promise<SyncAttempt> {
   if (!alive(input)) return { type: "stale" };
   let file: RemoteFile | null;
   try {
@@ -261,18 +287,16 @@ async function syncOnce(input: SyncInput): Promise<SyncResult> {
 }
 
 export async function syncBooks(input: SyncInput): Promise<SyncResult> {
-  try {
-    return await syncOnce(input);
-  } catch (error) {
-    if (error instanceof SyncRemoteMoved && !input.retried) {
-      try {
-        return await syncOnce({ ...input, retried: true });
-      } catch (again) {
-        if (again instanceof SyncError || again instanceof SyncRemoteMoved) return { type: "error", message: again.message };
-        throw again;
-      }
+  let last: SyncAttempt = { type: "error", message: "同步没有完成，本机数据没有改。" };
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      last = await syncOnce(input);
+    } catch (error) {
+      if (error instanceof SyncRemoteMoved && attempt < 3) continue;
+      if (error instanceof SyncError || error instanceof SyncRemoteMoved) return { type: "error", message: error.message };
+      throw error;
     }
-    if (error instanceof SyncError || error instanceof SyncRemoteMoved) return { type: "error", message: error.message };
-    throw error;
+    if (last.type !== "retry") return last;
   }
+  return { type: "error", message: "同步期间账本又有修改，没有覆盖。稍后会再试。" };
 }

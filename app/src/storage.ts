@@ -1,6 +1,6 @@
 import { isEnvelope } from "./domain/io.ts";
 import { migrateDoc, needsMigration } from "./domain/plan.ts";
-import { IDB_BACKUP_KEY, IDB_DUAL_BACKUP_KEY, IDB_PROCEEDS_BACKUP_KEY, IDB_SYNC_BACKUP_KEY, STORAGE_BACKUP_KEY, STORAGE_DOC_KEY, STORAGE_DUAL_BACKUP_KEY, STORAGE_META_KEY, STORAGE_PROCEEDS_BACKUP_KEY, STORAGE_SYNC_BACKUP_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
+import { IDB_BACKUP_KEY, IDB_DUAL_BACKUP_KEY, IDB_PROCEEDS_BACKUP_KEY, IDB_SYNC_BACKUP_KEY, IDB_SYNC_REMOTE_BACKUP_KEY, STORAGE_BACKUP_KEY, STORAGE_DOC_KEY, STORAGE_DUAL_BACKUP_KEY, STORAGE_META_KEY, STORAGE_PROCEEDS_BACKUP_KEY, STORAGE_SYNC_BACKUP_KEY, STORAGE_SYNC_REMOTE_BACKUP_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
 import { idbGet, idbSet } from "./idb.ts";
 
 export async function loadEnvelope(): Promise<Envelope | null> {
@@ -27,9 +27,9 @@ export async function loadEnvelope(): Promise<Envelope | null> {
 
 let saveChain: Promise<void> = Promise.resolve();
 
-export function saveEnvelope(doc: Doc): Promise<number> {
+export function saveEnvelope(doc: Doc, editedAt?: number): Promise<number> {
   const savedAt = Date.now();
-  const envelope: Envelope = { doc, savedAt };
+  const envelope: Envelope = { doc, savedAt, editedAt: editedAt && editedAt > 0 ? editedAt : savedAt };
   const run = saveChain.then(async () => {
     let dbOk = false;
     try {
@@ -51,23 +51,28 @@ export function saveEnvelope(doc: Doc): Promise<number> {
   return run.then(() => savedAt);
 }
 
-/** Point-in-time local copy taken before a sync overwrites this device or the private repo. */
-export async function saveSyncBackup(envelope: Envelope): Promise<void> {
+async function writeBackup(storageKey: string, idbKey: string, envelope: Envelope): Promise<void> {
   let localOk = false;
   try {
-    localStorage.setItem(STORAGE_SYNC_BACKUP_KEY, JSON.stringify(envelope));
+    localStorage.setItem(storageKey, JSON.stringify(envelope));
     localOk = true;
   } catch {
     localOk = false;
   }
   let dbOk = false;
   try {
-    await idbSet(IDB_SYNC_BACKUP_KEY, envelope);
+    await idbSet(idbKey, envelope);
     dbOk = true;
   } catch {
     dbOk = false;
   }
   if (!localOk && !dbOk) throw new Error("无法写入本机备份");
+}
+
+/** Point-in-time local copy taken before a sync overwrites this device or the private repo. */
+export async function saveSyncBackup(envelope: Envelope, replacedRemote?: Envelope): Promise<void> {
+  await writeBackup(STORAGE_SYNC_BACKUP_KEY, IDB_SYNC_BACKUP_KEY, envelope);
+  if (replacedRemote) await writeBackup(STORAGE_SYNC_REMOTE_BACKUP_KEY, IDB_SYNC_REMOTE_BACKUP_KEY, replacedRemote);
 }
 
 export async function loadMeta(): Promise<Meta> {

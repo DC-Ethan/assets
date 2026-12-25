@@ -33,6 +33,7 @@ export interface CipherFile {
 export interface SyncPlain {
   app: typeof APP_ID;
   savedAt: number;
+  editedAt?: number;
   doc: Doc;
 }
 
@@ -69,6 +70,53 @@ export async function docHash(doc: Doc): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(canonical(doc)));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** True when the book has no holdings, categories, policies, log rows, or snapshots. */
+export function isBlankBook(doc: Doc): boolean {
+  const plan = doc.plan;
+  return plan.holds.length === 0
+    && plan.cats.length === 0
+    && (plan.policies ?? []).length === 0
+    && (plan.log ?? []).length === 0
+    && (plan.snapshots ?? []).length === 0;
+}
+
+/**
+ * Holdings, notes, costs, and other user edits. Automatic quotes and fetch stamps are left out
+ * so a price refresh does not look like a second device editing the book.
+ */
+export function userDataView(doc: Doc): Doc {
+  const followRate = doc.plan.rateAuto !== false;
+  return {
+    ...doc,
+    exportedAt: undefined,
+    plan: {
+      ...doc.plan,
+      lastFetchAt: undefined,
+      lastAttemptAt: undefined,
+      rate: followRate ? "" : doc.plan.rate,
+      rateSource: followRate ? undefined : doc.plan.rateSource,
+      rateAsOf: followRate ? undefined : doc.plan.rateAsOf,
+      rateError: followRate ? undefined : doc.plan.rateError,
+      holds: doc.plan.holds.map((hold) => {
+        const next = { ...hold };
+        if (hold.priceMode === "auto") {
+          next.px = "";
+          next.lastPriceAt = undefined;
+          next.priceError = undefined;
+          next.priceStale = undefined;
+          next.quoteVia = undefined;
+        }
+        if (next.dual) next.dual = { ...next.dual, spot: "" };
+        return next;
+      }),
+    },
+  };
+}
+
+export async function userDocHash(doc: Doc): Promise<string> {
+  return docHash(userDataView(doc));
 }
 
 function buffer(bytes: Uint8Array): ArrayBuffer {
@@ -159,5 +207,8 @@ export async function decryptPlain(file: CipherFile, password: string, minIterat
   if (plain.app !== APP_ID || typeof plain.savedAt !== "number" || !isDoc(plain.doc)) {
     throw new SyncCryptoError("解开后的内容不是账本，没有改动本机。");
   }
-  return { app: APP_ID, savedAt: plain.savedAt, doc: plain.doc };
+  const editedAt = typeof plain.editedAt === "number" && Number.isFinite(plain.editedAt) ? plain.editedAt : undefined;
+  return editedAt == null
+    ? { app: APP_ID, savedAt: plain.savedAt, doc: plain.doc }
+    : { app: APP_ID, savedAt: plain.savedAt, editedAt, doc: plain.doc };
 }

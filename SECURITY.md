@@ -2,7 +2,7 @@
 
 持仓、数量、单价、成本、年初快照、保单、备注、变更记录、目标和汇率写在这台设备上（IndexedDB，并镜像到 localStorage）。没有账号，没有统计，没有第三方脚本。变更记录里的备注只有你自己填写。眼睛图标的开关也只记在这台设备上。
 
-可选的设备同步只把密文写入你在设置里指定的一个私有 GitHub 仓库。公开仓库不接收账本。同步密码和访问令牌只留在各自浏览器里，不会上传，也不会写进页面源码。加密使用 Web Crypto：PBKDF2-SHA-256（60 万次）派生 AES-256-GCM 密钥，每次加密使用新的 16 字节盐和 12 字节 IV。密码错误时认证会失败，本机账本不会被换掉。覆盖本机或私有仓库之前，当前本机账本会先备份到 `asset-plan.backup.pre-sync` / `backup-pre-sync`。
+可选的设备同步只把密文写入你在设置里指定的一个私有 GitHub 仓库。公开仓库不接收账本。同步密码和访问令牌只留在各自浏览器里，不会上传，也不会写进页面源码。加密使用 Web Crypto：PBKDF2-SHA-256（60 万次）派生 AES-256-GCM 密钥，每次加密使用新的 16 字节盐和 12 字节 IV。密码错误时认证会失败，本机账本不会被换掉。覆盖本机或私有仓库之前，当前本机账本会先备份到 `asset-plan.backup.pre-sync` / `backup-pre-sync`。若同步替换的是仓库里那份，被换下的仓库账本会另存在 `asset-plan.backup.pre-sync-remote` / `backup-pre-sync-remote`。
 
 升到 v3 之前会在本机留一份迁移前备份（`asset-plan.backup.pre-v3` / `backup-pre-v3`），不会上传。公开的 `price-cache.json` 只有行情代码和价格，不能写入数量、金额或持仓。
 

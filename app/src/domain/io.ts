@@ -602,8 +602,9 @@ export function mergeBackup(current: Plan, raw: unknown): { plan: Plan; preview:
   };
 }
 
-export function isEnvelope(value: unknown): value is { doc: Doc; savedAt: number } {
+export function isEnvelope(value: unknown): value is { doc: Doc; savedAt: number; editedAt?: number } {
   if (!isRecord(value)) return false;
   const doc = value.doc;
-  return isRecord(doc) && doc.app === APP_ID && Array.isArray((doc.plan as Plan | undefined)?.holds) && Array.isArray((doc.plan as Plan | undefined)?.cats) && typeof value.savedAt === "number";
+  if (!(isRecord(doc) && doc.app === APP_ID && Array.isArray((doc.plan as Plan | undefined)?.holds) && Array.isArray((doc.plan as Plan | undefined)?.cats) && typeof value.savedAt === "number")) return false;
+  return value.editedAt === undefined || typeof value.editedAt === "number";
 }
