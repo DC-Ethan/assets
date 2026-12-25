@@ -230,9 +230,9 @@ function SyncSection() {
         {syncTokenSaved || syncPasswordSaved ? <Button variant="outline" onClick={clearSyncSecrets}>清除本机令牌和密码</Button> : null}
       </div>
       <p className="mt-3 text-sm leading-6 text-muted">
-        保存后，打开页面或从后台回到前台时会自动比对。第一次连接不会按修改时间自动覆盖：要在持有基准账本的那台设备上点「以本机这份为准上传」。另一台设备如果已经有人上传过，请改用仓库里的那份，不要用较新的修改时间盖掉基准。覆盖本机或仓库之前，都会先在这台设备留一份备份。
+        保存后会自动同步。之后在网页或主屏幕应用里改账本、导入 JSON 或合并导入，都会自动写到已配置同步的其他端。页面开着时也会定时查看私有仓库，不必再点确认。覆盖本机或仓库之前，都会先在这台设备留一份备份。
       </p>
-      <p className="mt-2 text-sm leading-6 text-muted">对齐之后：只有一边改过，就用改过的那份；两边都改过，会先问你留哪边。</p>
+      <p className="mt-2 text-sm leading-6 text-muted">只有一边改过持仓或记录时，用改过的那份。两边都改过时，保留修改时间较晚的那份，另一份留在本机备份里，不会弹出选择框。新打开且还是空账本的设备会先收下仓库里已有的账本。</p>
       {settingsNote ? <p className="mt-2 text-sm leading-6 text-clay">{settingsNote}</p> : null}
       {syncNote ? <p className="mt-2 text-sm leading-6 text-muted" aria-live="polite">{syncNote}</p> : null}
     </section>

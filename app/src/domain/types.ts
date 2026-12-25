@@ -10,6 +10,9 @@ export const IDB_BACKUP_KEY = "backup-pre-v3";
 /** Local book from immediately before the latest sync overwrite. Never uploaded. */
 export const STORAGE_SYNC_BACKUP_KEY = "asset-plan.backup.pre-sync";
 export const IDB_SYNC_BACKUP_KEY = "backup-pre-sync";
+/** Remote book that sync was about to replace. Never uploaded. */
+export const STORAGE_SYNC_REMOTE_BACKUP_KEY = "asset-plan.backup.pre-sync-remote";
+export const IDB_SYNC_REMOTE_BACKUP_KEY = "backup-pre-sync-remote";
 /** Local book from immediately before the first dual-currency settlement. Never uploaded. */
 export const STORAGE_DUAL_BACKUP_KEY = "asset-plan.backup.pre-dual-settle";
 export const IDB_DUAL_BACKUP_KEY = "backup-pre-dual-settle";
@@ -315,6 +318,8 @@ export interface Doc {
 export interface Envelope {
   doc: Doc;
   savedAt: number;
+  /** Last user-data edit. Price refreshes keep the previous value. */
+  editedAt?: number;
 }
 
 export interface Meta {
@@ -336,6 +341,8 @@ export interface Meta {
   syncBaseSha?: string;
   /** Content hash of the book at that alignment. */
   syncBaseHash?: string;
+  /** User-data hash at that alignment. Price-only refreshes do not change it. */
+  syncBaseUserHash?: string;
   syncBaseOwner?: string;
   syncBaseRepo?: string;
 }

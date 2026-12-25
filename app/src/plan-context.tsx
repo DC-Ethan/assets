@@ -16,7 +16,7 @@ import type { AssetGroup, AssetSection, Cat, Cur, Doc, Hold, Meta, Plan, Policy,
 import { mergePriceResult, refreshPrices, withRefreshLock, type Quote } from "./prices.ts";
 import { idbGet, idbSet } from "./idb.ts";
 import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, savePreDualSettleBackup, savePreProceedsLabelBackup, saveSyncBackup } from "./storage.ts";
-import { syncBooks, syncPromptCopy } from "./sync/engine.ts";
+import { SYNC_POLL_MS, syncBooks } from "./sync/engine.ts";
 import { DEFAULT_SYNC_REPO, assertRepoTarget, fetchEncryptedBook, putEncryptedBook } from "./sync/github.ts";
 
 export type ViewId = "overview" | "us" | "crypto" | "cash" | "insurance" | "other" | "rebalance" | "data";
@@ -169,18 +169,18 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   const docRef = useRef(doc);
   const metaRef = useRef(meta);
   const savedAtRef = useRef(0);
-  const askRef = useRef(ask);
+  const editedAtRef = useRef(0);
   docRef.current = doc;
   metaRef.current = meta;
-  askRef.current = ask;
 
-  const replaceDoc = useCallback((next: Doc, quotes: readonly SettlementQuote[] = [], spot: Quote | null = null) => {
+  const replaceDoc = useCallback((next: Doc, quotes: readonly SettlementQuote[] = [], spot: Quote | null = null, touchEdit = true) => {
     if (readonly) return;
     const plan = applyDualSettlement(next.plan, quotes, new Date(), spot);
-    const prior = { doc: next, savedAt: savedAtRef.current || Date.now() };
+    const prior = { doc: next, savedAt: savedAtRef.current || Date.now(), editedAt: editedAtRef.current || undefined };
     if (settlementAppeared(next.plan, plan)) void savePreDualSettleBackup(prior);
     if (proceedsLabelsChanged(next.plan, plan)) void savePreProceedsLabelBackup(prior);
     const settled = plan === next.plan ? next : { ...next, plan };
+    if (touchEdit || settled !== next) editedAtRef.current = Date.now();
     docRef.current = settled;
     setDoc(settled);
   }, [readonly]);
@@ -206,10 +206,10 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       const run = async () => {
         const result = await refreshPrices(docRef.current, { cacheUrl: metaRef.current.priceCacheUrl?.trim() || null });
         const merged = mergePriceResult(docRef.current, result.doc);
-        replaceDoc(merged, result.dualFixes, result.bitcoin);
+        replaceDoc(merged, result.dualFixes, result.bitcoin, false);
         setRefreshMsg(result.message);
         setRefreshFailures(result.failed);
-        await saveEnvelope(docRef.current);
+        await saveEnvelope(docRef.current, editedAtRef.current);
       };
       try {
         let locked = await withRefreshLock(run, (key) => idbGet(key), (key, value) => idbSet(key, value)).catch(async () => {
@@ -238,8 +238,11 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     Promise.all([loadMigrated(), loadMeta(), loadEnvelope()])
       .then(([loaded, storedMeta, envelope]) => {
         if (cancel) return;
-        if (loaded) replaceDoc(loaded);
-        if (envelope) savedAtRef.current = envelope.savedAt;
+        if (envelope) {
+          savedAtRef.current = envelope.savedAt;
+          editedAtRef.current = envelope.editedAt && envelope.editedAt > 0 ? envelope.editedAt : envelope.savedAt;
+        }
+        if (loaded) replaceDoc(loaded, [], null, false);
         setMeta(storedMeta);
         metaRef.current = storedMeta;
         setSaveLabel("已保存在这台设备");
@@ -287,7 +290,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       loadMigrated().then((loaded) => {
         if (loaded) {
-          replaceDoc(loaded);
+          replaceDoc(loaded, [], null, false);
           setRefreshMsg("价格已在后台更新");
         }
       });
@@ -301,7 +304,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     setSaveLabel("保存中");
     const snapshot = doc;
     const timer = window.setTimeout(() => {
-      saveEnvelope(snapshot)
+      saveEnvelope(snapshot, editedAtRef.current)
         .then((savedAt) => {
           savedAtRef.current = savedAt;
           setSaveLabel("已保存在这台设备");
@@ -334,31 +337,30 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
         setSyncNote("离线，没有比对私有仓库。");
         return;
       }
-      setSyncing(true);
-      setSyncNote("正在比对私有仓库…");
+      if (manual) {
+        setSyncing(true);
+        setSyncNote("正在比对私有仓库…");
+      }
       try {
         const base = current.syncBaseSha && current.syncBaseHash && current.syncBaseOwner === owner && current.syncBaseRepo === repo
-          ? { sha: current.syncBaseSha, hash: current.syncBaseHash }
+          ? { sha: current.syncBaseSha, hash: current.syncBaseHash, userHash: current.syncBaseUserHash }
           : null;
         const result = await syncBooks({
-          getLocal: () => ({ doc: docRef.current, savedAt: savedAtRef.current }),
+          getLocal: () => ({ doc: docRef.current, savedAt: savedAtRef.current, editedAt: editedAtRef.current || savedAtRef.current }),
           password,
           base,
           readRemote: () => fetchEncryptedBook({ owner, repo, token }),
           writeRemote: (text, sha) => putEncryptedBook({ owner, repo, token, text, sha }),
-          backup: (envelope) => saveSyncBackup(envelope),
-          ask: async (prompt) => {
-            const copy = syncPromptCopy(prompt);
-            const choice = await askRef.current({ title: copy.title, body: copy.body, confirmLabel: copy.confirmLabel, altLabel: copy.altLabel });
-            if (choice === "confirm") return "upload";
-            if (choice === "alt") return "download";
-            return "cancel";
-          },
+          backup: (envelope, replacedRemote) => saveSyncBackup(envelope, replacedRemote),
           stillCurrent,
         });
         if (stillCurrent && !stillCurrent()) return;
         if (result.type === "stale") return;
-        if (result.type === "downloaded") replaceDoc(needsMigration(result.doc) ? migrateDoc(result.doc) : result.doc);
+        if (result.type === "downloaded") {
+          editedAtRef.current = result.editedAt;
+          savedAtRef.current = result.savedAt;
+          replaceDoc(needsMigration(result.doc) ? migrateDoc(result.doc) : result.doc, [], null, false);
+        }
         if (result.type === "uploaded" || result.type === "downloaded" || result.type === "linked") {
           const latest = metaRef.current;
           if ((latest.syncOwner?.trim() ?? "") === owner && (latest.syncRepo?.trim() || DEFAULT_SYNC_REPO) === repo) {
@@ -366,16 +368,18 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
               ...latest,
               syncBaseSha: result.sha,
               syncBaseHash: result.hash,
+              syncBaseUserHash: result.userHash,
               syncBaseOwner: owner,
               syncBaseRepo: repo,
             });
           }
         }
-        setSyncNote(result.message);
+        if (manual || result.type !== "noop") setSyncNote(result.message);
+        else setSyncNote((currentNote) => currentNote === "正在比对私有仓库…" ? "已与私有仓库对齐。" : currentNote);
       } catch (error) {
         setSyncNote(error instanceof Error ? error.message : "同步没有完成，本机数据没有改。");
       } finally {
-        setSyncing(false);
+        if (manual) setSyncing(false);
       }
     };
     const job = syncChain.then(task, task);
@@ -409,6 +413,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       syncPassword: password,
       syncBaseSha: keepBase ? prev.syncBaseSha : undefined,
       syncBaseHash: keepBase ? prev.syncBaseHash : undefined,
+      syncBaseUserHash: keepBase ? prev.syncBaseUserHash : undefined,
       syncBaseOwner: keepBase ? prev.syncBaseOwner : undefined,
       syncBaseRepo: keepBase ? prev.syncBaseRepo : undefined,
     });
@@ -439,12 +444,36 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     const onVisible = () => {
       if (document.visibilityState === "visible") void runSync(false, () => current);
     };
+    const onOnline = () => {
+      void runSync(false, () => current);
+    };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void runSync(false, () => current);
+    }, SYNC_POLL_MS);
     return () => {
       current = false;
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
+      window.clearInterval(timer);
     };
   }, [ready, readonly, runSync]);
+
+  useEffect(() => {
+    if (!ready || readonly) return;
+    if (saveLabel !== "已保存在这台设备") return;
+    const currentMeta = metaRef.current;
+    if (!currentMeta.syncOwner || !currentMeta.syncToken || !currentMeta.syncPassword) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void runSync(false, () => current);
+    }, 400);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [doc, ready, readonly, runSync, saveLabel]);
 
   const markExported = useCallback(() => {
     updateMeta({ ...metaRef.current, lastExportAt: new Date().toISOString(), snoozeUntil: undefined });
