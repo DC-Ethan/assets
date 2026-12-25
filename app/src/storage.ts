@@ -21,7 +21,14 @@ export async function loadEnvelope(): Promise<Envelope | null> {
   } catch {
     fromLocal = null;
   }
-  if (fromDb && fromLocal) return fromDb.savedAt >= fromLocal.savedAt ? fromDb : fromLocal;
+  if (fromDb && fromLocal) {
+    const newer = fromDb.savedAt >= fromLocal.savedAt ? fromDb : fromLocal;
+    const older = newer === fromDb ? fromLocal : fromDb;
+    if (!(newer.editedAt && newer.editedAt > 0) && older.editedAt && older.editedAt > 0) {
+      return { ...newer, editedAt: older.editedAt };
+    }
+    return newer;
+  }
   return fromDb ?? fromLocal;
 }
 
@@ -29,7 +36,7 @@ let saveChain: Promise<void> = Promise.resolve();
 
 export function saveEnvelope(doc: Doc, editedAt?: number): Promise<number> {
   const savedAt = Date.now();
-  const envelope: Envelope = { doc, savedAt, editedAt: editedAt && editedAt > 0 ? editedAt : savedAt };
+  const envelope: Envelope = editedAt && editedAt > 0 ? { doc, savedAt, editedAt } : { doc, savedAt };
   const run = saveChain.then(async () => {
     let dbOk = false;
     try {

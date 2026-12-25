@@ -381,6 +381,71 @@ test("importing a fictional JSON book uploads it so the other device receives th
   assert.equal(remoteStore.text().includes("DEMO_ETF"), false);
 });
 
+test("a missing holdings hash still downloads the other device's newer holdings after a local price refresh", async () => {
+  const original = fictional("3");
+  original.plan.holds[0] = { ...original.plan.holds[0]!, priceMode: "auto", ticker: "DEMO_ETF" };
+  const priced = fictional("3");
+  priced.plan.holds[0] = { ...priced.plan.holds[0]!, priceMode: "auto", ticker: "DEMO_ETF", px: "9", lastPriceAt: "2020-01-16T00:00:00Z" };
+  const hash = await docHash(original);
+  const downloaded = await run({
+    local: priced,
+    localSavedAt: 9_000,
+    localEditedAt: 1_000,
+    remote: { doc: fictional("8"), savedAt: 2_000, editedAt: 2_000 },
+    base: { sha: "blob-remote", hash },
+  });
+  assert.equal(downloaded.result.type, "downloaded");
+  if (downloaded.result.type === "downloaded") assert.equal(downloaded.result.doc.plan.holds[0]?.qty, "8");
+  assert.equal(downloaded.events.includes("write"), false);
+});
+
+test("a price refresh that lost editedAt does not overwrite a later fictional holdings edit", async () => {
+  const original = fictional("3");
+  original.plan.holds[0] = { ...original.plan.holds[0]!, priceMode: "auto", ticker: "DEMO_ETF" };
+  const priced = fictional("3");
+  priced.plan.holds[0] = { ...priced.plan.holds[0]!, priceMode: "auto", ticker: "DEMO_ETF", px: "9" };
+  const hash = await docHash(original);
+  const userHash = await userDocHash(original);
+  const downloaded = await run({
+    local: priced,
+    localSavedAt: 9_000,
+    localEditedAt: 0,
+    remote: { doc: fictional("8"), savedAt: 2_000, editedAt: 2_000 },
+    base: { sha: "blob-remote", hash, userHash },
+  });
+  assert.equal(downloaded.result.type, "downloaded");
+  if (downloaded.result.type === "downloaded") assert.equal(downloaded.result.doc.plan.holds[0]?.qty, "8");
+  assert.equal(downloaded.events.includes("write"), false);
+
+  const staleUpload = await run({
+    local: priced,
+    localSavedAt: 9_000,
+    localEditedAt: 0,
+    remote: { doc: fictional("8"), savedAt: 2_000, editedAt: 2_000 },
+    base: { sha: "blob-remote", hash },
+  });
+  assert.equal(staleUpload.result.type, "downloaded");
+  if (staleUpload.result.type === "downloaded") assert.equal(staleUpload.result.doc.plan.holds[0]?.qty, "8");
+  assert.equal(staleUpload.events.includes("write"), false);
+});
+
+test("a noop sync still records the holdings hash so a later price refresh is not treated as a book edit", async () => {
+  const original = fictional("3");
+  const hash = await docHash(original);
+  const userHash = await userDocHash(original);
+  const aligned = await run({
+    local: original,
+    localSavedAt: 1_000,
+    remote: { doc: original, savedAt: 1_000 },
+    base: { sha: "blob-remote", hash },
+  });
+  assert.equal(aligned.result.type, "noop");
+  if (aligned.result.type === "noop") {
+    assert.equal(aligned.result.userHash, userHash);
+    assert.equal(aligned.result.sha, "blob-remote");
+  }
+});
+
 test("an automatic price refresh does not hide a holding edit from the other device", async () => {
   const original = fictional("3");
   original.plan.holds[0] = { ...original.plan.holds[0]!, priceMode: "auto", ticker: "DEMO_ETF" };
@@ -484,6 +549,12 @@ test("the public repo does not contain an access token or plaintext demo holding
   assert.doesNotMatch(session, /iterations:/);
   assert.doesNotMatch(session, /syncPromptCopy/);
   assert.match(session, /SYNC_POLL_MS/);
+  assert.match(session, /bitcoinNeedsOpenRefresh/);
+  assert.match(session, /refresh\(false, true\)/);
+  assert.doesNotMatch(session, /editedAtRef\.current \|\| savedAtRef\.current/);
+  const worker = readFileSync(path.join(root, "app/src/sw.ts"), "utf8");
+  assert.match(worker, /editedAt: latestRaw\.editedAt/);
+  assert.match(worker, /savedAt: Date\.now\(\), editedAt/);
   assert.match(session, /setInterval/);
   assert.match(session, /saveLabel !== "已保存在这台设备"/);
   assert.match(session, /replaceDoc\(parsed\.doc\)/);

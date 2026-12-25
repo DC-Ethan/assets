@@ -33,14 +33,15 @@ interface BookStamp {
 
 function revisionOf(book: { editedAt: number; savedAt: number }): number {
   if (book.editedAt > 0) return book.editedAt;
-  return book.savedAt > 0 ? book.savedAt : 0;
+  return 0;
 }
 
-/** Later user edit wins. Equal times fall back to the content hash so every device picks the same book. */
+/** Later user edit wins. A missing editedAt is not treated as a user edit. Equal times fall back to the content hash. */
 function localWinsConflict(local: BookStamp, remote: BookStamp): boolean {
   const localRev = revisionOf(local);
   const remoteRev = revisionOf(remote);
   if (localRev !== remoteRev) return localRev > remoteRev;
+  if (localRev === 0 && remoteRev === 0 && local.savedAt !== remote.savedAt) return local.savedAt > remote.savedAt;
   if (local.userHash !== remote.userHash) return local.userHash > remote.userHash;
   return local.hash >= remote.hash;
 }
@@ -72,23 +73,23 @@ export function decideSync(input: {
 
   if (!remote) return { type: "upload" };
 
-  const localUserChanged = base.userHash ? local.userHash !== base.userHash : local.hash !== base.hash;
-  const remoteUserChanged = base.userHash ? remote.userHash !== base.userHash : remote.hash !== base.hash;
-
   if (local.userHash === remote.userHash) {
     if (local.hash === remote.hash) {
       if (remote.sha !== base.sha || local.hash !== base.hash) return { type: "link", sha: remote.sha, hash: remote.hash };
       return { type: "noop" };
     }
-    if (!localUserChanged && !remoteUserChanged) {
-      if (remote.sha !== base.sha) return { type: "link", sha: remote.sha, hash: remote.hash };
-      return { type: "noop" };
-    }
+    if (remote.sha !== base.sha) return { type: "link", sha: remote.sha, hash: remote.hash };
+    return { type: "noop" };
+  }
+
+  if (!base.userHash) {
     return localWinsConflict(local, remote)
       ? { type: "upload", remoteSha: remote.sha, keepRemote: true }
       : { type: "download", keepRemote: true };
   }
 
+  const localUserChanged = local.userHash !== base.userHash;
+  const remoteUserChanged = remote.userHash !== base.userHash;
   if (!localUserChanged && remoteUserChanged) return { type: "download" };
   if (localUserChanged && !remoteUserChanged) return { type: "upload", remoteSha: remote.sha };
   if (!localUserChanged && !remoteUserChanged) {
@@ -102,7 +103,7 @@ export function decideSync(input: {
 }
 
 export type SyncResult =
-  | { type: "noop"; message: string }
+  | { type: "noop"; sha: string; hash: string; userHash: string; message: string }
   | { type: "linked"; sha: string; hash: string; userHash: string; message: string }
   | { type: "uploaded"; sha: string; hash: string; userHash: string; message: string }
   | { type: "downloaded"; doc: Doc; sha: string; hash: string; userHash: string; editedAt: number; savedAt: number; message: string }
@@ -142,8 +143,7 @@ function savedAtOf(local: LocalBook): number {
 }
 
 function editedAtOf(local: LocalBook): number {
-  if (local.editedAt > 0) return local.editedAt;
-  return savedAtOf(local);
+  return local.editedAt > 0 ? local.editedAt : 0;
 }
 
 async function stampOf(doc: Doc, savedAt: number, editedAt: number): Promise<BookStamp> {
@@ -191,7 +191,7 @@ function remoteEnvelope(remote: OpenedRemote): Envelope {
   return {
     doc: remote.plain.doc,
     savedAt: remote.plain.savedAt,
-    editedAt: remote.plain.editedAt ?? remote.plain.savedAt,
+    editedAt: remote.plain.editedAt && remote.plain.editedAt > 0 ? remote.plain.editedAt : 0,
   };
 }
 
@@ -223,7 +223,7 @@ async function download(input: SyncInput, book: LocalBook, localHash: string, re
     sha: remote.sha,
     hash: remote.hash,
     userHash: remote.userHash,
-    editedAt: remote.plain.editedAt ?? remote.plain.savedAt,
+    editedAt: remote.plain.editedAt && remote.plain.editedAt > 0 ? remote.plain.editedAt : 0,
     savedAt: remote.plain.savedAt,
     message,
   };
@@ -244,14 +244,22 @@ async function act(input: SyncInput, remote: OpenedRemote | null): Promise<SyncA
           hash: remote.hash,
           userHash: remote.userHash,
           savedAt: remote.plain.savedAt,
-          editedAt: remote.plain.editedAt ?? remote.plain.savedAt,
+          editedAt: remote.plain.editedAt && remote.plain.editedAt > 0 ? remote.plain.editedAt : 0,
           blank: isBlankBook(remote.plain.doc),
         }
       : null,
   });
   if (!alive(input)) return { type: "stale" };
 
-  if (decision.type === "noop") return { type: "noop", message: "两边都没有新的修改。" };
+  if (decision.type === "noop") {
+    return {
+      type: "noop",
+      sha: remote?.sha ?? input.base?.sha ?? "",
+      hash: localStamp.hash,
+      userHash: localStamp.userHash,
+      message: "两边都没有新的修改。",
+    };
+  }
   if (decision.type === "link") {
     return { type: "linked", sha: decision.sha, hash: decision.hash, userHash: remote?.userHash ?? localStamp.userHash, message: "本机和仓库里的账本相同，已记下同步基准。没有覆盖任何一边。" };
   }
