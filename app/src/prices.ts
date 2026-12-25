@@ -370,9 +370,10 @@ async function fetchSettlementFix(fetchImpl: FetchImpl, expiry: string, now: num
   return null;
 }
 
-export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now?: number; cacheUrl?: string | null } = {}): Promise<RefreshOutcome> {
+export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now?: number; cacheUrl?: string | null; bitcoinOnly?: boolean } = {}): Promise<RefreshOutcome> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const now = opts.now ?? Date.now();
+  const bitcoinOnly = opts.bitcoinOnly === true;
   const plan: Plan = { ...doc.plan, holds: doc.plan.holds.map((hold) => ({ ...hold })), log: doc.plan.log.map((entry) => ({ ...entry })) };
   const updated: string[] = [];
   const failed: { name: string; message: string }[] = [];
@@ -380,7 +381,7 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
   const cacheUrls = [priceCacheUrl(), opts.cacheUrl ?? null].filter((url): url is string => !!url);
   const caches = (await Promise.all(cacheUrls.map((url) => loadCache(fetchImpl, url)))).filter((file): file is PriceCacheFile => !!file);
 
-  if (plan.rateAuto !== false) {
+  if (!bitcoinOnly && plan.rateAuto !== false) {
     try {
       const quote = await fetchRate(fetchImpl);
       plan.rate = trimRate(quote.price);
@@ -411,7 +412,7 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
   const rate = plan.rate.trim() ? Number(plan.rate) : null;
   const usdCny = rate != null && Number.isFinite(rate) && rate > 0 ? rate : null;
   const autos = plan.holds.filter((hold) => hold.priceMode === "auto");
-  const equityHolds = autos.filter((hold) => hold.priceSource === "equity");
+  const equityHolds = bitcoinOnly ? [] : autos.filter((hold) => hold.priceSource === "equity");
   const needLive: string[] = [];
   for (const hold of equityHolds) {
     const ticker = canonicalTicker(normalizeTicker(hold.ticker));
@@ -429,7 +430,7 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
 
   let bitcoin: Quote | null = null;
   let bitcoinError = "";
-  const dueDual = plan.holds.some((hold) => hold.section === "dual" && isDue(hold.dual?.expiry ?? "", new Date(now)));
+  const dueDual = !bitcoinOnly && plan.holds.some((hold) => hold.section === "dual" && isDue(hold.dual?.expiry ?? "", new Date(now)));
   if (autos.some((hold) => hold.priceSource === "bitcoin") || dueDual) {
     try {
       bitcoin = await fetchBitcoin(fetchImpl);
@@ -441,7 +442,7 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
 
   let gold: Quote | null = null;
   let goldError = "";
-  if (autos.some((hold) => hold.priceSource === "gold-cny-g")) {
+  if (!bitcoinOnly && autos.some((hold) => hold.priceSource === "gold-cny-g")) {
     try {
       gold = await fetchGold(
         fetchImpl,
@@ -457,6 +458,7 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
 
   for (const hold of plan.holds) {
     if (hold.priceMode !== "auto") continue;
+    if (bitcoinOnly && hold.priceSource !== "bitcoin") continue;
     const name = holdName(hold);
     try {
       if (hold.priceSource === "equity") {
@@ -489,7 +491,7 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
 
   const dualFixes: SettlementQuote[] = [];
   const seenExpiry = new Set<string>();
-  for (const hold of plan.holds) {
+  for (const hold of bitcoinOnly ? [] : plan.holds) {
     if (!needsSettlementQuote(hold, new Date(now))) continue;
     const expiry = hold.dual?.expiry?.trim() ?? "";
     if (!expiry || seenExpiry.has(expiry)) continue;
@@ -498,8 +500,8 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
     if (fix) dualFixes.push(fix);
   }
 
-  plan.lastAttemptAt = new Date(now).toISOString();
-  if (any) plan.lastFetchAt = new Date(now).toISOString();
+  if (!bitcoinOnly) plan.lastAttemptAt = new Date(now).toISOString();
+  if (!bitcoinOnly && any) plan.lastFetchAt = new Date(now).toISOString();
   const parts: string[] = [];
   const priced = updated.filter((name) => name !== "汇率").length;
   if (updated.includes("汇率")) parts.push("汇率已更新");
@@ -531,10 +533,15 @@ export function mergePriceResult(current: Doc, refreshed: Doc): Doc {
       rateSource: followRate ? refreshed.plan.rateSource : current.plan.rateSource,
       rateAsOf: followRate ? refreshed.plan.rateAsOf : current.plan.rateAsOf,
       rateError: followRate ? refreshed.plan.rateError : current.plan.rateError,
-      lastFetchAt: refreshed.plan.lastFetchAt,
-      lastAttemptAt: refreshed.plan.lastAttemptAt,
+      lastFetchAt: refreshed.plan.lastFetchAt ?? current.plan.lastFetchAt,
+      lastAttemptAt: refreshed.plan.lastAttemptAt ?? current.plan.lastAttemptAt,
     },
   };
+}
+
+/** Opening the page refreshes bitcoin even when the last full price update is still inside 8 hours. */
+export function bitcoinNeedsOpenRefresh(plan: Plan): boolean {
+  return plan.holds.some((hold) => hold.priceMode === "auto" && hold.priceSource === "bitcoin");
 }
 
 export function bookNeedsRefresh(plan: Plan, now = Date.now()): boolean {

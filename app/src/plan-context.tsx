@@ -7,7 +7,7 @@ import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transfer
 import { localDate } from "./domain/money.ts";
 import { applyDualSettlement, proceedsLabelsChanged, settlementAppeared, type SettlementQuote } from "./domain/dual.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
-import { bookNeedsRefresh, priceIsStale } from "./prices.ts";
+import { bitcoinNeedsOpenRefresh, bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { rememberPage, parsePageRoute, type CryptoTab } from "./domain/route.ts";
 import { portfolioReturns, setYearStartTotal, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
@@ -194,9 +194,10 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   );
 
   const refresh = useCallback(
-    async (force = false) => {
+    async (force = false, bitcoinOnly = false) => {
       if (readonly) return;
-      if (!force && !bookNeedsRefresh(docRef.current.plan)) return;
+      if (!force && !bitcoinOnly && !bookNeedsRefresh(docRef.current.plan)) return;
+      if (bitcoinOnly && !bitcoinNeedsOpenRefresh(docRef.current.plan)) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setRefreshMsg("离线，未更新价格");
         return;
@@ -204,7 +205,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       setRefreshing(true);
       setRefreshMsg("正在更新价格…");
       const run = async () => {
-        const result = await refreshPrices(docRef.current, { cacheUrl: metaRef.current.priceCacheUrl?.trim() || null });
+        const result = await refreshPrices(docRef.current, { cacheUrl: metaRef.current.priceCacheUrl?.trim() || null, bitcoinOnly });
         const merged = mergePriceResult(docRef.current, result.doc);
         replaceDoc(merged, result.dualFixes, result.bitcoin, false);
         setRefreshMsg(result.message);
@@ -240,7 +241,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
         if (cancel) return;
         if (envelope) {
           savedAtRef.current = envelope.savedAt;
-          editedAtRef.current = envelope.editedAt && envelope.editedAt > 0 ? envelope.editedAt : envelope.savedAt;
+          editedAtRef.current = envelope.editedAt && envelope.editedAt > 0 ? envelope.editedAt : 0;
         }
         if (loaded) replaceDoc(loaded, [], null, false);
         setMeta(storedMeta);
@@ -261,7 +262,9 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   useEffect(() => {
     if (!ready || readonly) return;
     const timer = window.setTimeout(() => {
-      if (navigator.onLine && bookNeedsRefresh(docRef.current.plan)) void refresh(false);
+      if (!navigator.onLine) return;
+      if (bookNeedsRefresh(docRef.current.plan)) void refresh(false);
+      else if (bitcoinNeedsOpenRefresh(docRef.current.plan)) void refresh(false, true);
     }, 60);
     return () => window.clearTimeout(timer);
   }, [ready, readonly, refresh]);
@@ -270,7 +273,9 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     if (readonly) return;
     const onLine = () => setOnline(navigator.onLine);
     const onVisible = () => {
-      if (document.visibilityState === "visible" && navigator.onLine && bookNeedsRefresh(docRef.current.plan)) void refresh(false);
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      if (bookNeedsRefresh(docRef.current.plan)) void refresh(false);
+      else if (bitcoinNeedsOpenRefresh(docRef.current.plan)) void refresh(false, true);
     };
     window.addEventListener("online", onLine);
     window.addEventListener("offline", onLine);
@@ -346,7 +351,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
           ? { sha: current.syncBaseSha, hash: current.syncBaseHash, userHash: current.syncBaseUserHash }
           : null;
         const result = await syncBooks({
-          getLocal: () => ({ doc: docRef.current, savedAt: savedAtRef.current, editedAt: editedAtRef.current || savedAtRef.current }),
+          getLocal: () => ({ doc: docRef.current, savedAt: savedAtRef.current, editedAt: editedAtRef.current }),
           password,
           base,
           readRemote: () => fetchEncryptedBook({ owner, repo, token }),
@@ -361,9 +366,9 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
           savedAtRef.current = result.savedAt;
           replaceDoc(needsMigration(result.doc) ? migrateDoc(result.doc) : result.doc, [], null, false);
         }
-        if (result.type === "uploaded" || result.type === "downloaded" || result.type === "linked") {
+        if (result.type === "uploaded" || result.type === "downloaded" || result.type === "linked" || result.type === "noop") {
           const latest = metaRef.current;
-          if ((latest.syncOwner?.trim() ?? "") === owner && (latest.syncRepo?.trim() || DEFAULT_SYNC_REPO) === repo) {
+          if ((latest.syncOwner?.trim() ?? "") === owner && (latest.syncRepo?.trim() || DEFAULT_SYNC_REPO) === repo && result.sha) {
             updateMeta({
               ...latest,
               syncBaseSha: result.sha,

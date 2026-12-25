@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { exportCsv } from "../app/src/domain/io.ts";
-import { drifted, parseCnbc, parseTencentEquity } from "../app/src/prices.ts";
+import { bitcoinNeedsOpenRefresh, bookNeedsRefresh, drifted, parseCnbc, parseTencentEquity } from "../app/src/prices.ts";
 import { refreshPrices } from "../app/src/prices.ts";
 import { project, summarize } from "../app/src/domain/summary.ts";
 import type { Doc } from "../app/src/domain/types.ts";
@@ -82,6 +82,48 @@ test("a manual price is not replaced when refresh fails to find it", async () =>
   assert.equal(called, false);
   assert.equal(result.doc.plan.holds[0].px, "3");
   assert.equal(result.doc.plan.log.length, 1);
+});
+
+test("opening the page refreshes a fictional bitcoin price even when the last full update is recent", async () => {
+  const recent = new Date().toISOString();
+  const doc: Doc = {
+    app: "asset-plan",
+    version: 3,
+    asOf: "2020-01-01",
+    plan: {
+      rate: "7",
+      rateAuto: true,
+      mode: "pct",
+      disp: "USD",
+      contrib: "",
+      ret: "",
+      years: "10",
+      lastFetchAt: recent,
+      holds: [
+        { id: "btc", name: "示例比特币", cat: "示例比特币", cur: "USD", qty: "0.1", px: "10000", inc: true, note: "虚构", priceMode: "auto", priceSource: "bitcoin", section: "btc" },
+        { id: "eq", name: "DEMO_ETF", cat: "演示", cur: "USD", qty: "1", px: "2", inc: true, note: "虚构", priceMode: "auto", priceSource: "equity", ticker: "DEMO_ETF", section: "us" },
+      ],
+      cats: [],
+      log: [],
+    },
+  };
+  assert.equal(bookNeedsRefresh(doc.plan), false);
+  assert.equal(bitcoinNeedsOpenRefresh(doc.plan), true);
+  const seen: string[] = [];
+  const result = await refreshPrices(doc, {
+    bitcoinOnly: true,
+    fetchImpl: async (url) => {
+      seen.push(String(url));
+      if (String(url).includes("coingecko.com")) return new Response(JSON.stringify({ bitcoin: { usd: 12345 } }), { status: 200 });
+      return new Response("unexpected", { status: 500 });
+    },
+  });
+  assert.equal(result.doc.plan.holds[0]?.px, "12345.00");
+  assert.equal(result.doc.plan.holds[1]?.px, "2");
+  assert.equal(result.doc.plan.lastFetchAt, recent);
+  assert.equal(result.doc.plan.rate, "7");
+  assert.equal(seen.some((url) => url.includes("coingecko.com")), true);
+  assert.equal(seen.some((url) => url.includes("er-api.com") || url.includes("gtimg") || url.includes("cnbc")), false);
 });
 
 test("quote parsers and the 50 percent guard stay strict", () => {
