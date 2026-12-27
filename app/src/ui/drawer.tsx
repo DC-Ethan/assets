@@ -217,7 +217,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
                   </Field>
                 </div>
                 <Field label="现价" hint={hold.priceMode === "auto" ? "自动计价。刷新成功后会换成公开行情。" : "手动计价，刷新不会覆盖。"}>
-                  <TextInput inputMode="decimal" value={hold.px} onChange={(event) => patchHold(hold.id, { px: event.target.value, priceMode: "manual" })} />
+                  <TextInput inputMode="decimal" value={hold.px} onChange={(event) => patchHold(hold.id, { px: event.target.value })} />
                 </Field>
               </>
             )}
