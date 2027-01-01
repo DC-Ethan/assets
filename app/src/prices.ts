@@ -353,19 +353,21 @@ async function fetchSettlementFix(fetchImpl: FetchImpl, expiry: string, now: num
   const ms = settlementInstant(expiry);
   if (!stamp || ms == null || now < ms) return null;
   const start = Math.floor(ms / 1000);
-  try {
-    const payload = await getJson(fetchImpl, `${COINBASE_CANDLE}?granularity=60&start=${start}&end=${start + 60}`);
-    const open = parseCoinbaseMinuteOpen(payload, start);
-    if (open) return { expiry, at: stamp, price: cents(open).toFixed(2), via: "Coinbase Exchange BTC-USD 1 分钟开盘" };
-  } catch {
-    /* try the other public print */
-  }
-  try {
-    const payload = await getJson(fetchImpl, `${BITSTAMP_OHLC}?step=60&limit=5&start=${start}`);
-    const open = parseBitstampMinuteOpen(payload, start);
-    if (open) return { expiry, at: stamp, price: cents(open).toFixed(2), via: "Bitstamp BTC/USD 1 分钟开盘" };
-  } catch {
-    /* leave the dual unsettled */
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const payload = await getJson(fetchImpl, `${COINBASE_CANDLE}?granularity=60&start=${start}&end=${start + 60}`);
+      const open = parseCoinbaseMinuteOpen(payload, start);
+      if (open) return { expiry, at: stamp, price: cents(open).toFixed(2), via: "Coinbase Exchange BTC-USD 1 分钟开盘" };
+    } catch {
+      /* try the other public print */
+    }
+    try {
+      const payload = await getJson(fetchImpl, `${BITSTAMP_OHLC}?step=60&limit=5&start=${start}`);
+      const open = parseBitstampMinuteOpen(payload, start);
+      if (open) return { expiry, at: stamp, price: cents(open).toFixed(2), via: "Bitstamp BTC/USD 1 分钟开盘" };
+    } catch {
+      /* retry once, then leave the dual unsettled */
+    }
   }
   return null;
 }
@@ -491,13 +493,14 @@ export async function refreshPrices(doc: Doc, opts: { fetchImpl?: FetchImpl; now
 
   const dualFixes: SettlementQuote[] = [];
   const seenExpiry = new Set<string>();
-  for (const hold of bitcoinOnly ? [] : plan.holds) {
+  for (const hold of plan.holds) {
     if (!needsSettlementQuote(hold, new Date(now))) continue;
     const expiry = hold.dual?.expiry?.trim() ?? "";
     if (!expiry || seenExpiry.has(expiry)) continue;
     seenExpiry.add(expiry);
     const fix = await fetchSettlementFix(fetchImpl, expiry, now);
     if (fix) dualFixes.push(fix);
+    else failed.push({ name: holdName(hold), message: "没有拿到行权日 16:00 比特币价格" });
   }
 
   if (!bitcoinOnly) plan.lastAttemptAt = new Date(now).toISOString();

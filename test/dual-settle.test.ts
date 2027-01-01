@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { roundDec } from "../app/src/domain/decimal.ts";
-import { applyDualSettlement, btcParts, dualView, isDue, proceedsLabelsChanged, settlementAppeared, settlementStamp, willExercise } from "../app/src/domain/dual.ts";
+import { applyDualSettlement, btcParts, dualView, handPriceReady, isDue, needsSettlementQuote, proceedsLabelsChanged, settlementAppeared, settlementStamp, willExercise } from "../app/src/domain/dual.ts";
 import { parseDec } from "../app/src/domain/decimal.ts";
 import { dualValue, nativeMarket } from "../app/src/domain/returns.ts";
 import { summarize } from "../app/src/domain/summary.ts";
 import type { Cur, DualTerms, Hold, Plan } from "../app/src/domain/types.ts";
 import { exportDoc, parseBackupText } from "../app/src/domain/io.ts";
-import { parseBitstampMinuteOpen, parseCoinbaseMinuteOpen, refreshPrices } from "../app/src/prices.ts";
+import { bookNeedsRefresh, parseBitstampMinuteOpen, parseCoinbaseMinuteOpen, refreshPrices } from "../app/src/prices.ts";
 import { APP_ID, SCHEMA_VERSION, type Doc } from "../app/src/domain/types.ts";
 
 const NOW = new Date("2026-06-01T04:00:00Z");
@@ -374,4 +374,158 @@ test("settlement uses the 16:00 candle and not the live bitcoin price", async ()
   assert.equal(settled(settledPlan)?.dual?.settlement?.price, "150.20");
   assert.equal(settled(settledPlan)?.dual?.settlement?.exercised, false);
   assert.notEqual(settled(settledPlan)?.dual?.settlement?.price, "999.00");
+  assert.equal(proceeds(settledPlan)?.section, "stable");
+  assert.equal(proceeds(settledPlan)?.name, "USDC");
+});
+
+test("after 16:00 a due dual asks for the settlement quote even when other prices are fresh", () => {
+  const hold = dual("示例待取价", "USD", { actual: "10", strike: "100" });
+  const plan = book([hold]);
+  plan.lastFetchAt = NOW.toISOString();
+  assert.equal(needsSettlementQuote(hold, NOW), true);
+  assert.equal(bookNeedsRefresh(plan, NOW.getTime()), true);
+});
+
+test("a failed 16:00 quote leaves the dual pending and does not invent a price", async () => {
+  const hold = dual("示例取价失败", "USD", { actual: "10", strike: "100" });
+  const doc: Doc = { app: "asset-plan", version: 3, asOf: "2020-06-02", plan: book([hold]) };
+  const result = await refreshPrices(doc, {
+    now: NOW.getTime(),
+    fetchImpl: async () => new Response("no", { status: 404 }),
+  });
+  assert.equal(result.dualFixes.length, 0);
+  assert.equal(result.failed.some((item) => item.message.includes("16:00")), true);
+  const plan = applyDualSettlement(result.doc.plan, result.dualFixes, NOW, result.bitcoin);
+  assert.equal(proceeds(plan), undefined);
+  assert.equal(settled(plan), undefined);
+  assert.equal(dualView(plan.holds[0], NOW).phase, "blocked");
+  assert.equal(dualView(plan.holds[0], NOW).reasons.includes("price"), true);
+  assert.equal(summarize(plan).total, 1100);
+});
+
+test("an unfinished hand-typed 16:00 price does not settle or reclassify", () => {
+  assert.equal(handPriceReady("9", "100"), false);
+  assert.equal(handPriceReady("90", "100"), true);
+  assert.equal(handPriceReady("150.", "100"), false);
+  const stamp = settlementStamp(PAST);
+  const pending = dual("示例未完成手填", "USD", { actual: "10", strike: "100", fix: { at: stamp, price: "9", via: "手填" } });
+  const blocked = applyDualSettlement(book([pending]), [], NOW);
+  assert.equal(proceeds(blocked), undefined);
+  assert.equal(settled(blocked), undefined);
+  assert.equal(dualView(blocked.holds[0], NOW).phase, "blocked");
+  assert.equal(blocked.holds[0].dual?.fix, undefined);
+
+  const settledPlan = applyDualSettlement(book([dual("示例已归档再改价", "USD", { actual: "10", strike: "100" })]), quote("150"), NOW);
+  assert.equal(proceeds(settledPlan)?.section, "stable");
+  const halfEdited = {
+    ...settledPlan,
+    holds: settledPlan.holds.map((row) =>
+      row.section === "dual" && row.dual ? { ...row, dual: { ...row.dual, fix: { at: stamp, price: "9", via: "手填" } } } : row,
+    ),
+  };
+  const kept = applyDualSettlement(halfEdited, [], NOW);
+  assert.equal(settled(kept)?.dual?.settlement?.price, "150");
+  assert.equal(settled(kept)?.dual?.settlement?.exercised, false);
+  assert.equal(proceeds(kept)?.section, "stable");
+  assert.equal(kept.holds.filter((row) => row.settledFrom).length, 1);
+});
+
+test("a complete hand-typed price reclassifies the same proceeds row and is not overwritten by a later quote", () => {
+  const exercised = applyDualSettlement(book([dual("示例改价重归档", "USD", { actual: "10", strike: "100" })]), quote("90"), NOW, { price: 100, via: "测试现价", asOf: null });
+  assert.equal(proceeds(exercised)?.section, "btc");
+  const proceedsId = proceeds(exercised)?.id;
+  const stamp = settlementStamp(PAST);
+  const corrected = applyDualSettlement(
+    {
+      ...exercised,
+      holds: exercised.holds.map((row) =>
+        row.section === "dual" && row.dual ? { ...row, dual: { ...row.dual, fix: { at: stamp, price: "150", via: "手填" } } } : row,
+      ),
+    },
+    quote("90"),
+    NOW,
+  );
+  assert.equal(settled(corrected)?.dual?.settlement?.exercised, false);
+  assert.equal(settled(corrected)?.dual?.settlement?.price, "150");
+  assert.equal(settled(corrected)?.dual?.settlement?.via, "手填");
+  assert.equal(proceeds(corrected)?.id, proceedsId);
+  assert.equal(proceeds(corrected)?.section, "stable");
+  assert.equal(proceeds(corrected)?.name, "USDC");
+  assert.equal(proceeds(corrected)?.stable?.platform, "交易所活期理财");
+  assert.equal(corrected.holds.filter((row) => row.settledFrom).length, 1);
+  assert.equal(nativeMarket(settled(corrected)!), null);
+  assert.equal(summarize(corrected).total, 1100);
+
+  const again = applyDualSettlement(corrected, quote("90"), NOW, { price: 100, via: "测试现价", asOf: null });
+  assert.equal(settled(again)?.dual?.settlement?.price, "150");
+  assert.equal(proceeds(again)?.section, "stable");
+
+  const flippedBack = applyDualSettlement(
+    {
+      ...corrected,
+      holds: corrected.holds.map((row) =>
+        row.section === "dual" && row.dual ? { ...row, dual: { ...row.dual, fix: { at: stamp, price: "90", via: "手填" } } } : row,
+      ),
+    },
+    [],
+    NOW,
+    { price: 100, via: "测试现价", asOf: null },
+  );
+  assert.equal(settled(flippedBack)?.dual?.settlement?.exercised, true);
+  assert.equal(proceeds(flippedBack)?.section, "btc");
+  assert.equal(proceeds(flippedBack)?.name, "比特币");
+  assert.equal(Number(proceeds(flippedBack)?.px), 100);
+  assert.equal(flippedBack.holds.filter((row) => row.settledFrom).length, 1);
+  assert.equal(summarize(flippedBack).total, 1100);
+});
+
+test("a dual wrongly settled on an unfinished price is corrected when the 16:00 quote arrives", () => {
+  const stamp = settlementStamp(PAST);
+  const wrong = applyDualSettlement(
+    book([
+      dual("示例错档", "USD", {
+        actual: "10",
+        strike: "100",
+        fix: { at: stamp, price: "9", via: "手填" },
+        settlement: {
+          at: stamp,
+          price: "9",
+          via: "手填",
+          exercised: true,
+          section: "btc",
+          cur: "BTC",
+          qty: "11",
+          principal: "1000",
+          profit: "100",
+          costBasis: "1000",
+          holdingId: "settle-示例错档",
+        },
+      }),
+      {
+        id: "settle-示例错档",
+        name: "比特币",
+        cat: "加密",
+        cur: "USD",
+        qty: "11",
+        px: "100",
+        inc: true,
+        note: "",
+        priceMode: "auto",
+        priceSource: "bitcoin",
+        section: "btc",
+        platform: "交易所活期理财",
+        costPx: "",
+        costBasis: "1000",
+        settledFrom: "示例错档",
+      },
+    ]),
+    quote("150"),
+    NOW,
+  );
+  assert.equal(settled(wrong)?.dual?.settlement?.exercised, false);
+  assert.equal(settled(wrong)?.dual?.settlement?.price, "150");
+  assert.equal(proceeds(wrong)?.section, "stable");
+  assert.equal(proceeds(wrong)?.name, "USDC");
+  assert.equal(wrong.holds.filter((row) => row.settledFrom).length, 1);
+  assert.equal(summarize(wrong).total, 1100);
 });
