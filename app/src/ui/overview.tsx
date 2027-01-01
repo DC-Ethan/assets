@@ -5,6 +5,7 @@ import { holdingValue } from "../domain/summary.ts";
 import { rateOf } from "../domain/money.ts";
 import { overviewCards } from "../domain/briefs.ts";
 import { hasJan1Snapshot, sectionLabel, trendPoints } from "../domain/returns.ts";
+import { yearStartGroups, yearStartHoldLabel, type YearStartHoldRow, type YearStartTotalRow } from "../domain/year-start-view.ts";
 import type { Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { Button, Field, TextInput } from "./bits.tsx";
@@ -94,33 +95,75 @@ function Trend() {
   );
 }
 
+function yearStartAmount(value: number | null, gap: boolean, cur: YearStartTotalRow["cur"], maskMoney: boolean): string {
+  if (maskMoney) return "****";
+  if (gap) return "缺汇率";
+  if (value == null) return "—";
+  return money(value, cur);
+}
+
+function YearStartHold({ row, year }: { row: YearStartHoldRow; year: number }) {
+  const { patchSnapshot, maskMoney } = usePlan();
+  const hold = row.hold;
+  const label = yearStartHoldLabel(hold);
+  return (
+    <div className="grid gap-2 rounded-xl bg-paper px-3 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_8rem] sm:items-end">
+      <p className="text-sm font-medium">{label}</p>
+      <Field label={`${year}-01-01 市值`}>
+        <TextInput aria-label={`${label}年初市值`} inputMode="decimal" value={maskMoney ? "" : row.nativeValue} placeholder={maskMoney ? "****" : "原币"} disabled={maskMoney} onChange={(event) => patchSnapshot(hold.id, { nativeValue: event.target.value })} />
+      </Field>
+      <Field label="年初成本">
+        <TextInput aria-label={`${label}年初成本`} inputMode="decimal" value={maskMoney ? "" : row.costBasis} placeholder={maskMoney ? "****" : "原币"} disabled={maskMoney} onChange={(event) => patchSnapshot(hold.id, { costBasis: event.target.value })} />
+      </Field>
+    </div>
+  );
+}
+
+function YearStartTotal({ row }: { row: YearStartTotalRow }) {
+  const { maskMoney } = usePlan();
+  return (
+    <div className="grid gap-2 rounded-xl bg-paper px-3 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_8rem] sm:items-end">
+      <p className="text-sm font-medium">{row.label}</p>
+      <div>
+        <p className="text-sm text-muted">年初市值合计</p>
+        <p className="mt-1 text-sm font-medium tabular" aria-label={`${row.label}年初市值合计`}>{yearStartAmount(row.market, row.marketGap, row.cur, maskMoney)}</p>
+      </div>
+      <div>
+        <p className="text-sm text-muted">年初成本合计</p>
+        <p className="mt-1 text-sm font-medium tabular" aria-label={`${row.label}年初成本合计`}>{yearStartAmount(row.cost, row.costGap, row.cur, maskMoney)}</p>
+      </div>
+    </div>
+  );
+}
+
 function YearStart({ open }: { open: boolean }) {
-  const { doc, patchSnapshot, setYearTotal, maskMoney } = usePlan();
+  const { doc, setYearTotal, maskMoney } = usePlan();
   const year = new Date().getFullYear();
   const snapshot = (doc.plan.snapshots ?? []).find((row) => row.year === year);
+  const groups = yearStartGroups(doc.plan, year);
   return (
     <details className="card px-4 py-3" open={open}>
       <summary className="cursor-pointer text-sm font-medium">填写 {year}-01-01 的年初值</summary>
-      <p className="mt-2 text-xs leading-5 text-muted">可以逐项填那天的市值，也可以只填一个总额。逐项填了市值就按逐项算；一项都没填时才用总额。不会用今天的数代替。</p>
+      <p className="mt-2 text-xs leading-5 text-muted">可以逐项填那天的市值，也可以只填一个总额。逐项填了市值就按逐项算；一项都没填时才用总额。不会用今天的数代替。加密和现金的小项只显示合计，数字仍按每一笔保存。</p>
       <Field className="mt-3" label={`只填总额（${doc.plan.disp === "USD" ? "美元" : "人民币"}）`}>
         <TextInput aria-label="年初总资产" inputMode="decimal" value={maskMoney ? "" : (snapshot?.totalDisp ?? "")} placeholder={maskMoney ? "****" : "显示币种的总资产"} disabled={maskMoney} onChange={(event) => setYearTotal(event.target.value)} />
       </Field>
-      {doc.plan.holds.length === 0 ? <p className="mt-3 text-sm text-muted">还没有资产。</p> : null}
-      <div className="mt-3 grid gap-3">
-        {doc.plan.holds.map((hold) => {
-          const item = snapshot?.items.find((row) => row.id === hold.id);
-          return (
-            <div key={hold.id} className="grid gap-2 rounded-xl bg-paper px-3 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_8rem] sm:items-end">
-              <p className="text-sm font-medium">{hold.name || hold.ticker || "未命名"}</p>
-              <Field label={`${year}-01-01 市值`}>
-                <TextInput aria-label={`${hold.name || "资产"}年初市值`} inputMode="decimal" value={maskMoney ? "" : (item?.nativeValue ?? "")} placeholder={maskMoney ? "****" : "原币"} disabled={maskMoney} onChange={(event) => patchSnapshot(hold.id, { nativeValue: event.target.value })} />
-              </Field>
-              <Field label="年初成本">
-                <TextInput aria-label={`${hold.name || "资产"}年初成本`} inputMode="decimal" value={maskMoney ? "" : (item?.costBasis ?? "")} placeholder={maskMoney ? "****" : "原币"} disabled={maskMoney} onChange={(event) => patchSnapshot(hold.id, { costBasis: event.target.value })} />
-              </Field>
-            </div>
-          );
-        })}
+      {groups.length === 0 ? <p className="mt-3 text-sm text-muted">还没有资产。</p> : null}
+      <div className="mt-3 grid gap-4">
+        {groups.map((group) => (
+          <section key={group.id} className="grid gap-2">
+            <h3 className="text-sm font-medium">{group.label}</h3>
+            {group.holds.map((row) => (
+              <YearStartHold key={row.hold.id} row={row} year={year} />
+            ))}
+            {group.sections.map((section) => (
+              <div key={section.id} className="grid gap-2">
+                <p className="text-xs text-muted">{section.label}</p>
+                <YearStartTotal row={section.row} />
+              </div>
+            ))}
+          </section>
+        ))}
       </div>
     </details>
   );
