@@ -1,6 +1,6 @@
 import { isEnvelope } from "./domain/io.ts";
 import { migrateDoc, needsMigration } from "./domain/plan.ts";
-import { IDB_BACKUP_KEY, IDB_DUAL_BACKUP_KEY, IDB_PROCEEDS_BACKUP_KEY, IDB_SYNC_BACKUP_KEY, IDB_SYNC_REMOTE_BACKUP_KEY, STORAGE_BACKUP_KEY, STORAGE_DOC_KEY, STORAGE_DUAL_BACKUP_KEY, STORAGE_META_KEY, STORAGE_PROCEEDS_BACKUP_KEY, STORAGE_SYNC_BACKUP_KEY, STORAGE_SYNC_REMOTE_BACKUP_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
+import { IDB_BACKUP_KEY, IDB_DUAL_BACKUP_KEY, IDB_PROCEEDS_BACKUP_KEY, IDB_SYNC_BACKUP_KEY, IDB_SYNC_REMOTE_BACKUP_KEY, IDB_YEAR_START_BACKUP_KEY, STORAGE_BACKUP_KEY, STORAGE_DOC_KEY, STORAGE_DUAL_BACKUP_KEY, STORAGE_META_KEY, STORAGE_PROCEEDS_BACKUP_KEY, STORAGE_SYNC_BACKUP_KEY, STORAGE_SYNC_REMOTE_BACKUP_KEY, STORAGE_YEAR_START_BACKUP_KEY, type Doc, type Envelope, type Meta } from "./domain/types.ts";
 import { idbGet, idbSet } from "./idb.ts";
 
 export async function loadEnvelope(): Promise<Envelope | null> {
@@ -158,6 +158,33 @@ export async function savePreProceedsLabelBackup(envelope: Envelope): Promise<vo
   }
   try {
     await idbSet(IDB_PROCEEDS_BACKUP_KEY, envelope);
+  } catch {
+    /* the localStorage copy is the fallback */
+  }
+}
+
+/** Keep the first book from before the 2027 year-start fill. Later opens must not overwrite it. */
+export async function savePreYearStartBackup(envelope: Envelope): Promise<void> {
+  let idbHas = false;
+  try {
+    idbHas = (await idbGet(IDB_YEAR_START_BACKUP_KEY)) != null;
+  } catch {
+    idbHas = false;
+  }
+  let localHas = false;
+  try {
+    localHas = localStorage.getItem(STORAGE_YEAR_START_BACKUP_KEY) != null;
+  } catch {
+    localHas = false;
+  }
+  if (idbHas || localHas) return;
+  try {
+    localStorage.setItem(STORAGE_YEAR_START_BACKUP_KEY, JSON.stringify(envelope));
+  } catch {
+    /* quota: the database copy below may still land */
+  }
+  try {
+    await idbSet(IDB_YEAR_START_BACKUP_KEY, envelope);
   } catch {
     /* the localStorage copy is the fallback */
   }

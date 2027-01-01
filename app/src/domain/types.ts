@@ -19,6 +19,9 @@ export const IDB_DUAL_BACKUP_KEY = "backup-pre-dual-settle";
 /** Local book from immediately before proceeds names and platforms are rewritten. Never uploaded. */
 export const STORAGE_PROCEEDS_BACKUP_KEY = "asset-plan.backup.pre-proceeds-label";
 export const IDB_PROCEEDS_BACKUP_KEY = "backup-pre-proceeds-label";
+/** Local book from immediately before the one-shot 2027-01-01 year-start fill. Never uploaded. */
+export const STORAGE_YEAR_START_BACKUP_KEY = "asset-plan.backup.pre-2027-year-start";
+export const IDB_YEAR_START_BACKUP_KEY = "backup-pre-2027-year-start";
 export const IDB_NAME = "asset-plan";
 export const IDB_STORE = "kv";
 export const IDB_VERSION = 1;
