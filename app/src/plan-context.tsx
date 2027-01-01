@@ -156,6 +156,10 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     if (!readonly && viewRef.current === "crypto") rememberPage({ view: "crypto", crypto: tab });
   }, [readonly]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const settleWatch = doc.plan.holds
+    .filter((hold) => hold.section === "dual" && hold.dual)
+    .map((hold) => `${hold.id}:${hold.dual?.expiry ?? ""}:${hold.dual?.fix?.price ?? ""}:${hold.dual?.settlement?.price ?? ""}`)
+    .join("|");
   const [holdingTab, setHoldingTab] = useState<HoldingTab>("holds");
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
   const [refreshMsg, setRefreshMsg] = useState("");
@@ -275,6 +279,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       if (!navigator.onLine) return;
       if (docRef.current.plan.holds.some((hold) => needsSettlementQuote(hold, new Date()))) void refresh(false);
     };
+    pullIfDue();
     const interval = window.setInterval(pullIfDue, 30_000);
     const now = Date.now();
     let wait = 0;
@@ -290,7 +295,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       window.clearInterval(interval);
       if (dueTimer) window.clearTimeout(dueTimer);
     };
-  }, [ready, readonly, refresh, doc.plan.holds]);
+  }, [ready, readonly, refresh, settleWatch]);
 
   useEffect(() => {
     if (readonly) return;
