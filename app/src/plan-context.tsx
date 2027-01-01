@@ -9,13 +9,13 @@ import { applyDualSettlement, needsSettlementQuote, proceedsLabelsChanged, settl
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bitcoinNeedsOpenRefresh, bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { rememberPage, parsePageRoute, type CryptoTab } from "./domain/route.ts";
-import { portfolioReturns, setYearStartTotal, upsertSnapshotItem, type ReturnReport } from "./domain/returns.ts";
+import { fill2027YearStart, portfolioReturns, setYearStartTotal, upsertSnapshotItem, yearStart2027Appeared, type ReturnReport } from "./domain/returns.ts";
 import { summarize, type Summary } from "./domain/summary.ts";
 import { BackupError } from "./domain/io.ts";
 import type { AssetGroup, AssetSection, Cat, Cur, Doc, Hold, Meta, Plan, Policy, Section } from "./domain/types.ts";
 import { mergePriceResult, refreshPrices, withRefreshLock, type Quote } from "./prices.ts";
 import { idbGet, idbSet } from "./idb.ts";
-import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, savePreDualSettleBackup, savePreProceedsLabelBackup, saveSyncBackup } from "./storage.ts";
+import { loadEnvelope, loadMeta, loadMigrated, saveEnvelope, saveMeta, savePreDualSettleBackup, savePreProceedsLabelBackup, savePreYearStartBackup, saveSyncBackup } from "./storage.ts";
 import { SYNC_POLL_MS, syncBooks } from "./sync/engine.ts";
 import { DEFAULT_SYNC_REPO, assertRepoTarget, fetchEncryptedBook, putEncryptedBook } from "./sync/github.ts";
 
@@ -174,19 +174,25 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   const metaRef = useRef(meta);
   const savedAtRef = useRef(0);
   const editedAtRef = useRef(0);
+  const pricesReadyRef = useRef(false);
   docRef.current = doc;
   metaRef.current = meta;
 
   const replaceDoc = useCallback((next: Doc, quotes: readonly SettlementQuote[] = [], spot: Quote | null = null, touchEdit = true) => {
     if (readonly) return;
-    const plan = applyDualSettlement(next.plan, quotes, new Date(), spot);
+    const settledPlan = applyDualSettlement(next.plan, quotes, new Date(), spot);
     const prior = { doc: next, savedAt: savedAtRef.current || Date.now(), editedAt: editedAtRef.current || undefined };
-    if (settlementAppeared(next.plan, plan)) void savePreDualSettleBackup(prior);
-    if (proceedsLabelsChanged(next.plan, plan)) void savePreProceedsLabelBackup(prior);
-    const settled = plan === next.plan ? next : { ...next, plan };
-    if (touchEdit || settled !== next) editedAtRef.current = Date.now();
-    docRef.current = settled;
-    setDoc(settled);
+    if (settlementAppeared(next.plan, settledPlan)) void savePreDualSettleBackup(prior);
+    if (proceedsLabelsChanged(next.plan, settledPlan)) void savePreProceedsLabelBackup(prior);
+    const settled = settledPlan === next.plan ? next : { ...next, plan: settledPlan };
+    const filledPlan = pricesReadyRef.current ? fill2027YearStart(settled.plan) : settled.plan;
+    if (yearStart2027Appeared(settled.plan, filledPlan)) {
+      void savePreYearStartBackup({ doc: settled, savedAt: savedAtRef.current || Date.now(), editedAt: editedAtRef.current || undefined });
+    }
+    const filled = filledPlan === settled.plan ? settled : { ...settled, plan: filledPlan };
+    if (touchEdit || filled !== next) editedAtRef.current = Date.now();
+    docRef.current = filled;
+    setDoc(filled);
   }, [readonly]);
 
   const editPlan = useCallback(
@@ -200,10 +206,20 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   const refresh = useCallback(
     async (force = false, bitcoinOnly = false) => {
       if (readonly) return;
-      if (!force && !bitcoinOnly && !bookNeedsRefresh(docRef.current.plan)) return;
-      if (bitcoinOnly && !bitcoinNeedsOpenRefresh(docRef.current.plan) && !docRef.current.plan.holds.some((hold) => needsSettlementQuote(hold, new Date()))) return;
+      if (!force && !bitcoinOnly && !bookNeedsRefresh(docRef.current.plan)) {
+        pricesReadyRef.current = true;
+        replaceDoc(docRef.current, [], null, false);
+        return;
+      }
+      if (bitcoinOnly && !bitcoinNeedsOpenRefresh(docRef.current.plan) && !docRef.current.plan.holds.some((hold) => needsSettlementQuote(hold, new Date()))) {
+        pricesReadyRef.current = true;
+        replaceDoc(docRef.current, [], null, false);
+        return;
+      }
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setRefreshMsg("离线，未更新价格");
+        pricesReadyRef.current = true;
+        replaceDoc(docRef.current, [], null, false);
         return;
       }
       setRefreshing(true);
@@ -227,6 +243,8 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
         }
         if (!locked.ok) setRefreshMsg("上一次更新还没结束，请稍后再试");
       } finally {
+        pricesReadyRef.current = true;
+        replaceDoc(docRef.current, [], null, false);
         setRefreshing(false);
       }
     },
@@ -250,6 +268,13 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
         if (loaded) replaceDoc(loaded, [], null, false);
         setMeta(storedMeta);
         metaRef.current = storedMeta;
+        const plan = docRef.current.plan;
+        const onlineNow = typeof navigator === "undefined" || navigator.onLine;
+        const willRefresh = onlineNow && (bookNeedsRefresh(plan) || bitcoinNeedsOpenRefresh(plan) || plan.holds.some((hold) => needsSettlementQuote(hold, new Date())));
+        if (!willRefresh) {
+          pricesReadyRef.current = true;
+          if (loaded) replaceDoc(docRef.current, [], null, false);
+        }
         setSaveLabel("已保存在这台设备");
         setReady(true);
       })
@@ -266,9 +291,17 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
   useEffect(() => {
     if (!ready || readonly) return;
     const timer = window.setTimeout(() => {
-      if (!navigator.onLine) return;
+      if (!navigator.onLine) {
+        pricesReadyRef.current = true;
+        replaceDoc(docRef.current, [], null, false);
+        return;
+      }
       if (bookNeedsRefresh(docRef.current.plan)) void refresh(false);
       else if (bitcoinNeedsOpenRefresh(docRef.current.plan)) void refresh(false, true);
+      else {
+        pricesReadyRef.current = true;
+        replaceDoc(docRef.current, [], null, false);
+      }
     }, 60);
     return () => window.clearTimeout(timer);
   }, [ready, readonly, refresh]);

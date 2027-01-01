@@ -1,4 +1,4 @@
-import { bookBtcUsd, btcParts, isSettledDual } from "./dual.ts";
+import { bookBtcUsd, btcParts, isDue, isSettledDual } from "./dual.ts";
 import { formatDec, mulDec, parseDec } from "./decimal.ts";
 import { cents, daysThisYear, filled, fx, num, rateOf } from "./money.ts";
 import type { Cur, Hold, Plan, Section, SnapshotItem, YearSnapshot } from "./types.ts";
@@ -32,6 +32,7 @@ import type { Cur, Hold, Plan, Section, SnapshotItem, YearSnapshot } from "./typ
  * - 总收益额 = 市值 − 成本（美股再加累计股息）。
  * - 总收益率 = 总收益额 / 成本。成本 ≤ 0 不算。
  * - 当年收益额（内部）= 当前（市值 − 成本）− 年初（市值 − 成本）。没有今年 1 月 1 日的快照时留空，不用打开当天的数冒充年初。
+ *   2027 年是例外：双币到期结算完成或确认无需结算之后，若还没有 2027-01-01 快照，用当时账本逐项写入。以后各年仍不自动用当天市值代替年初。
  * - 当年年化收益金额 = 当年收益额 ÷ 今年已过天数 × 365。今年已过天数含今天，1 月 1 日按 1 天。
  *   双币、稳定币另有「名义年化」= 本金 × 年化率，只标在该项上，不加进总览合计。
  * - 当年收益率 = 当年收益额 / 年初市值。年初市值为 0 时，分母改为今年新增成本。分母仍为 0 则留空。
@@ -346,9 +347,48 @@ export function portfolioReturns(plan: Plan, now = new Date()): ReturnReport {
   };
 }
 
+function snapshotAmount(value: number | null): string {
+  return value == null ? "" : String(value);
+}
+
+/** Due duals that are not yet archived with a usable 16:00 price. Year-start fill waits for these. */
+export function pendingDualSettlement(plan: Plan, now = new Date()): boolean {
+  return plan.holds.some((hold) => hold.section === "dual" && !!hold.dual && isDue(hold.dual.expiry, now) && !isSettledDual(hold));
+}
+
+/**
+ * One-shot 2027 year-start fill.
+ * Writes a 2027-01-01 snapshot from the current book, using the same native market, cost, and quantity as the return figures.
+ * Does nothing outside 2027, when a 1 January 2027 snapshot already exists, when the book is empty, or while a due dual is still unsettled.
+ * Later years still require a real 1 January snapshot and are not filled from today's market value.
+ */
+export function fill2027YearStart(plan: Plan, now = new Date()): Plan {
+  if (now.getFullYear() !== 2027) return plan;
+  if (hasJan1Snapshot(plan, now)) return plan;
+  if (plan.holds.length === 0) return plan;
+  if (pendingDualSettlement(plan, now)) return plan;
+  const snapshot: YearSnapshot = {
+    year: 2027,
+    takenAt: "2027-01-01T00:00",
+    manual: false,
+    items: plan.holds.map((hold) => ({
+      id: hold.id,
+      nativeValue: snapshotAmount(nativeMarket(hold)),
+      costBasis: snapshotAmount(nativeCost(hold)),
+      qty: hold.qty,
+    })),
+  };
+  const rest = (plan.snapshots ?? []).filter((row) => row.year !== 2027);
+  return { ...plan, snapshots: [...rest, snapshot] };
+}
+
+export function yearStart2027Appeared(before: Plan, after: Plan): boolean {
+  return !hasJan1Snapshot(before, new Date(2027, 0, 1)) && hasJan1Snapshot(after, new Date(2027, 0, 1));
+}
+
 /**
  * Saving a year-start figure dates the snapshot 1 January.
- * Opening the app never writes today's market value into that snapshot.
+ * Opening the app never writes today's market value into that snapshot, except the one-shot 2027 fill above.
  */
 export function upsertSnapshotItem(plan: Plan, year: number, id: string, patch: { nativeValue?: string; costBasis?: string }): Plan {
   const snapshots = [...(plan.snapshots ?? [])];
