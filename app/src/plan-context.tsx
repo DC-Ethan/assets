@@ -5,7 +5,7 @@ import { insuranceTotals, type InsuranceTotals } from "./domain/insurance.ts";
 import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.ts";
 import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transferHoldings, type AdjustInput, type TransferInput } from "./domain/ledger.ts";
 import { localDate } from "./domain/money.ts";
-import { applyDualSettlement, proceedsLabelsChanged, settlementAppeared, type SettlementQuote } from "./domain/dual.ts";
+import { applyDualSettlement, needsSettlementQuote, proceedsLabelsChanged, settlementAppeared, settlementInstant, type SettlementQuote } from "./domain/dual.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bitcoinNeedsOpenRefresh, bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { rememberPage, parsePageRoute, type CryptoTab } from "./domain/route.ts";
@@ -156,6 +156,10 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     if (!readonly && viewRef.current === "crypto") rememberPage({ view: "crypto", crypto: tab });
   }, [readonly]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const settleWatch = doc.plan.holds
+    .filter((hold) => hold.section === "dual" && hold.dual)
+    .map((hold) => `${hold.id}:${hold.dual?.expiry ?? ""}:${hold.dual?.fix?.price ?? ""}:${hold.dual?.settlement?.price ?? ""}`)
+    .join("|");
   const [holdingTab, setHoldingTab] = useState<HoldingTab>("holds");
   const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
   const [refreshMsg, setRefreshMsg] = useState("");
@@ -197,7 +201,7 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     async (force = false, bitcoinOnly = false) => {
       if (readonly) return;
       if (!force && !bitcoinOnly && !bookNeedsRefresh(docRef.current.plan)) return;
-      if (bitcoinOnly && !bitcoinNeedsOpenRefresh(docRef.current.plan)) return;
+      if (bitcoinOnly && !bitcoinNeedsOpenRefresh(docRef.current.plan) && !docRef.current.plan.holds.some((hold) => needsSettlementQuote(hold, new Date()))) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setRefreshMsg("离线，未更新价格");
         return;
@@ -268,6 +272,30 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
     }, 60);
     return () => window.clearTimeout(timer);
   }, [ready, readonly, refresh]);
+
+  useEffect(() => {
+    if (!ready || readonly) return;
+    const pullIfDue = () => {
+      if (!navigator.onLine) return;
+      if (docRef.current.plan.holds.some((hold) => needsSettlementQuote(hold, new Date()))) void refresh(false);
+    };
+    pullIfDue();
+    const interval = window.setInterval(pullIfDue, 30_000);
+    const now = Date.now();
+    let wait = 0;
+    for (const hold of docRef.current.plan.holds) {
+      if (hold.section !== "dual" || !hold.dual) continue;
+      const at = settlementInstant(hold.dual.expiry);
+      if (at == null || at <= now) continue;
+      const delay = at - now + 1500;
+      if (!wait || delay < wait) wait = delay;
+    }
+    const dueTimer = wait > 0 ? window.setTimeout(pullIfDue, wait) : 0;
+    return () => {
+      window.clearInterval(interval);
+      if (dueTimer) window.clearTimeout(dueTimer);
+    };
+  }, [ready, readonly, refresh, settleWatch]);
 
   useEffect(() => {
     if (readonly) return;

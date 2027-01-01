@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { previewCostSentence } from "../domain/cost.ts";
 import { localStamp, money, signedPct } from "../domain/money.ts";
 import { entriesForHolding } from "../domain/ledger.ts";
-import { BLOCK_LABEL, dualView, settlementStamp } from "../domain/dual.ts";
+import { BLOCK_LABEL, dualView, handPriceReady, isDue, settlementStamp } from "../domain/dual.ts";
 import { assetReturn, dualValue, nativeFigures, sectionLabel, trendPoints } from "../domain/returns.ts";
 import type { Hold, Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
@@ -19,6 +19,53 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "insurance", label: "港险" },
   { id: "other", label: "其他" },
 ];
+
+function SettlementPriceField({ hold }: { hold: Hold }) {
+  const { patchHold, readonly } = usePlan();
+  const stamp = settlementStamp(hold.dual?.expiry ?? "");
+  const stored =
+    hold.dual?.fix?.at === stamp && hold.dual.fix.price
+      ? hold.dual.fix.price
+      : hold.dual?.settlement?.at === stamp
+        ? hold.dual.settlement.price
+        : "";
+  const [draft, setDraft] = useState(stored);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setDraft(stored);
+  }, [stored, focused]);
+  if (!hold.dual || !stamp || !isDue(hold.dual.expiry, new Date())) return null;
+  const commit = (raw: string) => {
+    const price = raw.trim();
+    const dual = { ...hold.dual! };
+    if (!price) {
+      setDraft(stored);
+      return;
+    }
+    if (!handPriceReady(price, dual.strike)) return;
+    if (price === stored) return;
+    dual.fix = { at: stamp, price, via: "手填" };
+    patchHold(hold.id, { dual });
+  };
+  return (
+    <Field label="行权日 16:00 比特币价格" hint="到期后会自动取这一分钟的价格并归档。可以改这个价格；改完后按原来的行权规则重新判断，并改归到稳定币或比特币。输入还没完成时不会结算。">
+      <TextInput
+        inputMode="decimal"
+        value={draft}
+        disabled={readonly}
+        onFocus={() => setFocused(true)}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={(event) => {
+          setFocused(false);
+          commit(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+        }}
+      />
+    </Field>
+  );
+}
 
 function MiniTrend({ id }: { id: string }) {
   const { doc, maskMoney } = usePlan();
@@ -258,22 +305,7 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
                   <p className="text-sm leading-6">已归档，{phase.settlement.exercised ? "行权" : "未行权"}。16:00 价格 {phase.settlement.price}（{phase.settlement.via}）。归入{phase.settlement.section === "btc" ? "比特币" : "稳定币"} {phase.settlement.cur === "BTC" ? `${phase.settlement.qty} BTC` : money(Number(phase.settlement.qty), phase.settlement.cur)}。不再计入进行中的双币。</p>
                 ) : null}
                 {phase?.phase === "blocked" ? <p className="text-sm leading-6 text-clay">待结算：{phase.reasons.map((reason) => BLOCK_LABEL[reason]).join("、")}。缺的数字不会被猜成一个结果。</p> : null}
-                {phase?.phase === "blocked" && phase.reasons.includes("price") ? (
-                  <Field label="行权日 16:00 比特币价格" hint="行情没拿到时才填。留空就继续待结算。">
-                    <TextInput
-                      inputMode="decimal"
-                      value={hold.dual?.fix?.at === settlementStamp(hold.dual.expiry) ? (hold.dual?.fix?.price ?? "") : ""}
-                      onChange={(event) => {
-                        const price = event.target.value.trim();
-                        const at = settlementStamp(hold.dual?.expiry ?? "");
-                        const dual = { ...hold.dual! };
-                        if (price && at) dual.fix = { at, price, via: "手填" };
-                        else delete dual.fix;
-                        patchHold(hold.id, { dual });
-                      }}
-                    />
-                  </Field>
-                ) : null}
+                <SettlementPriceField hold={hold} />
               </div>
             ) : null}
             {hold.section === "stable" && hold.stable ? (

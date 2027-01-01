@@ -20,6 +20,8 @@ import type { Cur, DualFix, DualSettlement, DualTerms, Hold, Plan, StableTerms }
  * 存放平台默认「交易所活期理财」。已经改过的名称或平台会保留。
  *
  * 缺实际收益率、行权价、本金，或没有 16:00 价格时，不结算，也不补一个数。
+ * 手填价格只在数字完整时采用。输入过程中的前缀不会结算，也不会改已经归档的归类。
+ * 改完完整的 16:00 价格后，按原来的行权规则重算，归入行在稳定币和比特币之间改，不另记一笔。
  * 归档后的双币不再计入进行中的双币；金额只在归入的那一笔记上。
  */
 
@@ -76,7 +78,10 @@ export function dualKind(cur: Cur): DualKind {
 }
 
 export function isSettledDual(hold: Pick<Hold, "section" | "dual">): boolean {
-  return hold.section === "dual" && !!hold.dual?.settlement;
+  if (hold.section !== "dual" || !hold.dual?.settlement) return false;
+  const stamp = settlementStamp(hold.dual.expiry);
+  if (!stamp || hold.dual.settlement.at !== stamp) return false;
+  return usableStoredPrice(hold.dual.settlement.price, hold.dual.settlement.via, hold.dual.strike);
 }
 
 /**
@@ -94,7 +99,9 @@ export function needsSettlementQuote(hold: Hold, now: Date): boolean {
   if (!isDue(hold.dual.expiry, now)) return false;
   const stamp = settlementStamp(hold.dual.expiry);
   const fix = hold.dual.fix;
-  if (fix && fix.at === stamp && positive(fix.price)) return false;
+  if (fix && fix.at === stamp && usableStoredPrice(fix.price, fix.via, hold.dual.strike)) return false;
+  const settlement = hold.dual.settlement;
+  if (settlement && settlement.at === stamp && usableStoredPrice(settlement.price, settlement.via, hold.dual.strike)) return false;
   return true;
 }
 
@@ -131,6 +138,34 @@ function positive(raw: string): bigint | null {
   const parsed = parseDec(cleanDecimal(raw));
   if (parsed == null || parsed <= 0n) return null;
   return parsed;
+}
+
+/** A finished decimal, not a prefix such as `9` or `49344.`. */
+function finishedDecimal(raw: string): boolean {
+  return /^\d+(?:\.\d+)?$/.test(cleanDecimal(raw));
+}
+
+/**
+ * Hand-typed 16:00 prices are used only after the number is complete.
+ * A prefix typed on the way to the full print is ignored, even if it is already
+ * greater than zero. When the strike is known, the typed price also has to sit
+ * in a wide band around that strike so a one-digit prefix cannot settle.
+ * Quotes from Coinbase or Bitstamp do not use this band.
+ */
+export function handPriceReady(price: string, strike: string): boolean {
+  if (!finishedDecimal(price) || !positive(price)) return false;
+  const mark = positive(price);
+  const hurdle = positive(strike);
+  if (!mark) return false;
+  if (!hurdle) return true;
+  const low = hurdle / 5n;
+  const high = hurdle * 5n;
+  return mark >= low && mark <= high;
+}
+
+function usableStoredPrice(price: string, via: string, strike: string): boolean {
+  if ((via || "手填") === "手填") return handPriceReady(price, strike);
+  return !!positive(price);
 }
 
 function fiatText(amount: number): string {
@@ -185,9 +220,11 @@ interface ResolvedPrice {
 
 function storedPrice(dual: DualTerms, stamp: string): ResolvedPrice | null {
   const fix = dual.fix;
-  if (fix && fix.at === stamp && positive(fix.price)) return { at: stamp, price: cleanDecimal(fix.price), via: fix.via || "手填" };
+  if (fix && fix.at === stamp && usableStoredPrice(fix.price, fix.via, dual.strike)) return { at: stamp, price: cleanDecimal(fix.price), via: fix.via || "手填" };
   const settlement = dual.settlement;
-  if (settlement && settlement.at === stamp && positive(settlement.price)) return { at: stamp, price: cleanDecimal(settlement.price), via: settlement.via };
+  if (settlement && settlement.at === stamp && usableStoredPrice(settlement.price, settlement.via, dual.strike)) {
+    return { at: stamp, price: cleanDecimal(settlement.price), via: settlement.via };
+  }
   return null;
 }
 
@@ -475,12 +512,15 @@ function rewriteProceeds(existing: Hold, spec: ProceedsSpec, dual: Hold, fill: {
   if (spec.section === "btc") {
     next.priceSource = "bitcoin";
     delete next.stable;
-    if (!next.px.trim() && fill) {
+    const carriedStablePx = existing.section === "stable" || next.px.trim() === "1";
+    if ((!next.px.trim() || carriedStablePx) && fill) {
       next.px = fill.px;
       next.quoteVia = fill.via;
       next.lastPriceAt = fill.at;
       next.priceError = "";
       next.priceStale = false;
+    } else if (carriedStablePx) {
+      next.px = "";
     }
   } else {
     next.px = "1";
@@ -621,7 +661,7 @@ export interface DualView {
 
 export function dualView(hold: Hold, now = new Date()): DualView {
   if (hold.section !== "dual" || !hold.dual) return { phase: "open", reasons: [] };
-  if (hold.dual.settlement && hold.dual.settlement.at === settlementStamp(hold.dual.expiry)) {
+  if (isSettledDual(hold) && hold.dual.settlement) {
     return { phase: "settled", reasons: [], settlement: hold.dual.settlement };
   }
   if (!isDue(hold.dual.expiry, now)) return { phase: "open", reasons: [] };
