@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { partitionHoldings } from "../domain/archive.ts";
+import { isArchived, partitionHoldings } from "../domain/archive.ts";
 import { parseDec } from "../domain/decimal.ts";
 import { BLOCK_LABEL, dualView } from "../domain/dual.ts";
 import { curLabel, money, qtyText, signedPct } from "../domain/money.ts";
 import { assetReturn, nativeFigures, sectionLabel } from "../domain/returns.ts";
-import type { Hold } from "../domain/types.ts";
+import type { AssetGroup, AssetSection, Hold } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { TransferSheet } from "./holdings.tsx";
 import { CashCurCount, GroupCount, SectionCount } from "./count.tsx";
@@ -80,14 +80,78 @@ function ArchivedSection({ holds, children }: { holds: Hold[]; children: ReactNo
   return (
     <details className="card px-4 py-3">
       <summary className="cursor-pointer text-sm font-medium">已归档</summary>
-      <p className="mt-2 text-xs leading-5 text-muted">数量为 0，没有删除。展开后可以查看、修改或删除。把数量改成大于 0 会回到上面的列表。流水还在。</p>
+      <p className="mt-2 text-xs leading-5 text-muted">数量为 0，或手动归档的持仓，没有删除。展开后可以查看、修改或删除。改完后数量大于 0，才会回到上面的列表。手动归档的要用「取消归档」，数量保持不变。流水还在。</p>
       <div className="mt-3 grid gap-3">{children}</div>
     </details>
   );
 }
 
+function ArchiveHoldButton({ hold }: { hold: Hold }) {
+  const { archiveHold, unarchiveHold, readonly } = usePlan();
+  if (readonly || hold.section === "insurance") return null;
+  if (hold.manualArchive) {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        className="whitespace-nowrap"
+        onClick={(event) => {
+          event.stopPropagation();
+          unarchiveHold(hold.id);
+        }}
+      >
+        取消归档
+      </Button>
+    );
+  }
+  if (isArchived(hold)) return null;
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="whitespace-nowrap"
+      onClick={(event) => {
+        event.stopPropagation();
+        archiveHold(hold.id);
+      }}
+    >
+      归档
+    </Button>
+  );
+}
+
+function ArchiveGroupButton({ group, disabled }: { group: AssetGroup; disabled: boolean }) {
+  const { archiveAssetGroup, readonly } = usePlan();
+  if (readonly) return null;
+  return (
+    <Button variant="outline" size="sm" disabled={disabled} onClick={() => archiveAssetGroup(group)}>
+      归档
+    </Button>
+  );
+}
+
+function ArchiveSectionButton({ section, disabled }: { section: AssetSection; disabled: boolean }) {
+  const { archiveAssetSection, readonly } = usePlan();
+  if (readonly) return null;
+  return (
+    <Button variant="outline" size="sm" disabled={disabled} onClick={() => archiveAssetSection(section)}>
+      归档
+    </Button>
+  );
+}
+
+function ArchiveCashButton({ cur, disabled }: { cur: "USD" | "CNY"; disabled: boolean }) {
+  const { archiveCashCur, readonly } = usePlan();
+  if (readonly) return null;
+  return (
+    <Button variant="outline" size="sm" disabled={disabled} onClick={() => archiveCashCur(cur)}>
+      归档
+    </Button>
+  );
+}
+
 function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price: boolean; rowToggle?: boolean }) {
-  const { openAsset, maskMoney } = usePlan();
+  const { openAsset, maskMoney, readonly } = usePlan();
   if (holds.length === 0) return <p className="card px-4 py-6 text-sm leading-6 text-muted">这一栏还是空的。添加之后，点一行可以看走势、逻辑和交易流水。</p>;
   const qtyLabel = holds[0]?.section === "cash" ? "金额" : price ? "数量" : "本金";
   return (
@@ -96,7 +160,7 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
         <table className="w-full table-fixed text-sm">
           <thead className="bg-paper text-left text-xs text-muted">
             <tr>
-              <th className="w-[24%] px-3 py-3 font-medium">名称</th>
+              <th className="w-[22%] px-3 py-3 font-medium">名称</th>
               <th className="px-2 py-3 text-right font-medium">{qtyLabel}</th>
               <th className="px-2 py-3 text-right font-medium">成本</th>
               {price ? <th className="px-2 py-3 text-right font-medium">现价</th> : null}
@@ -104,6 +168,7 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
               <th className="px-2 py-3 text-right font-medium">收益</th>
               <th className="px-2 py-3 text-right font-medium">收益率</th>
               {rowToggle ? <th className="w-24 px-2 py-3 text-center font-medium">计入总资产</th> : null}
+              {readonly ? null : <th className="w-28 px-2 py-3 text-center font-medium">归档</th>}
             </tr>
           </thead>
           <tbody>
@@ -122,6 +187,11 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
                     <IncludeSwitch hold={hold} />
                   </td>
                 ) : null}
+                {readonly ? null : (
+                  <td className="px-2 py-3 text-center" onClick={(event) => event.stopPropagation()}>
+                    <ArchiveHoldButton hold={hold} />
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -146,6 +216,11 @@ function AssetTable({ holds, price, rowToggle = false }: { holds: Hold[]; price:
               <button type="button" className="mt-2 w-full text-left" onClick={() => openAsset(hold.id)}>
                 <span className={`text-sm tabular ${tone(native.pnl)}`}>收益 {shown(native.pnl == null ? "—" : money(native.pnl, hold.cur), maskMoney)} · {shown(signedPct(native.rate), maskMoney)}</span>
               </button>
+              {readonly ? null : (
+                <div className="mt-3 flex justify-end">
+                  <ArchiveHoldButton hold={hold} />
+                </div>
+              )}
             </li>
           );
         })}
@@ -164,10 +239,13 @@ export function UsPage() {
           <h2 className="text-base font-medium">美股</h2>
           <p className="mt-1 text-sm leading-6 text-muted">代码、数量、成本价、现价、平台和税后累计股息。数量可以是碎股，例如 0.137。常见代码用每天的公开收盘价；不在那份宽泛名单里的，超过 24 小时才现拉。</p>
         </div>
-        {readonly ? null : <Button onClick={() => addPosition("us")}>添加股票</Button>}
+        <div className="flex gap-2">
+          <ArchiveGroupButton group="us" disabled={active.length === 0} />
+          {readonly ? null : <Button onClick={() => addPosition("us")}>添加股票</Button>}
+        </div>
       </div>
       <GroupCount group="us" label="美股" />
-      {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的美股。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={active} price rowToggle />}
+      {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">美股都在下面的「已归档」。记录还在。</p> : <AssetTable holds={active} price rowToggle />}
       <ArchivedSection holds={archived}>
         <AssetTable holds={archived} price rowToggle />
       </ArchivedSection>
@@ -188,7 +266,7 @@ function classifiedText(hold: Hold): string {
 }
 
 function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
-  const { openAsset, maskMoney } = usePlan();
+  const { openAsset, maskMoney, readonly } = usePlan();
   if (holds.length === 0) return <p className="card px-4 py-6 text-sm leading-6 text-muted">{empty}</p>;
   return (
     <>
@@ -205,6 +283,7 @@ function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
               <th className="px-2 py-3 text-right font-medium">年化</th>
               <th className="px-2 py-3 text-right font-medium">实际收益率</th>
               <th className="px-2 py-3 font-medium">结算</th>
+              {readonly ? null : <th className="px-2 py-3 text-center font-medium">归档</th>}
             </tr>
           </thead>
           <tbody>
@@ -224,6 +303,11 @@ function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
                   <td className="px-2 py-3 text-right tabular">{hold.dual?.apr ? `${hold.dual.apr}%` : "—"}</td>
                   <td className="px-2 py-3 text-right tabular">{hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</td>
                   <td className="px-2 py-3">{classifiedText(hold)}</td>
+                  {readonly ? null : (
+                    <td className="px-2 py-3 text-center" onClick={(event) => event.stopPropagation()}>
+                      <ArchiveHoldButton hold={hold} />
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -232,8 +316,8 @@ function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
       </div>
       <ul className="grid gap-3 lg:hidden">
         {holds.map((hold) => (
-          <li key={hold.id}>
-            <button type="button" className="card w-full px-4 py-4 text-left" onClick={() => openAsset(hold.id)}>
+          <li key={hold.id} className="card px-4 py-4">
+            <button type="button" className="w-full text-left" onClick={() => openAsset(hold.id)}>
               <div className="flex items-baseline justify-between gap-3">
                 <span className="font-medium">{hold.name || hold.dual?.underlying || "未命名"}</span>
                 <span className="tabular text-sm">{shown(amountText(hold.qty, hold.cur), maskMoney)}</span>
@@ -243,6 +327,11 @@ function DualList({ holds, empty }: { holds: Hold[]; empty: string }) {
               <p className="mt-1 text-sm tabular">年化 {hold.dual?.apr ? `${hold.dual.apr}%` : "—"} · 实际收益率 {hold.dual?.actual ? `${hold.dual.actual}%` : "—"}</p>
               <p className="mt-1 text-sm">{classifiedText(hold)}</p>
             </button>
+            {readonly ? null : (
+              <div className="mt-3 flex justify-end">
+                <ArchiveHoldButton hold={hold} />
+              </div>
+            )}
           </li>
         ))}
       </ul>
@@ -263,7 +352,12 @@ export function CryptoPage() {
         <h2 className="text-base font-medium">加密资产</h2>
         <p className="mt-1 text-sm leading-6 text-muted">比特币跟公开行情。双币持有期间用手填收益率。到期日香港时间 16:00 后才按那一刻的比特币价格判断行权，并归入稳定币或比特币。归入的那一笔叫「比特币」或「USDC」，平台默认「交易所活期理财」。数量为 0 的收在「已归档」，记录还在。</p>
       </div>
-      <GroupCount group="crypto" label="加密" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <GroupCount group="crypto" label="加密" />
+        </div>
+        <ArchiveGroupButton group="crypto" disabled={partitionHoldings(doc.plan.holds.filter((hold) => hold.section === "btc" || hold.section === "dual" || hold.section === "stable")).active.length === 0} />
+      </div>
       <div role="tablist" aria-label="加密分类" className="flex gap-2">
         {([["btc", "比特币"], ["dual", "双币"], ["stable", "稳定币"]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "min-h-10 rounded-full bg-ink px-4 text-sm text-white" : "min-h-10 rounded-full bg-white px-4 text-sm"} onClick={() => setCryptoTab(id)}>
@@ -271,11 +365,10 @@ export function CryptoPage() {
           </button>
         ))}
       </div>
-      {readonly ? null : (
-        <div className="flex justify-end">
-          <Button onClick={() => addPosition(tab)}>{tab === "btc" ? "添加比特币" : tab === "dual" ? "添加双币" : "添加稳定币"}</Button>
-        </div>
-      )}
+      <div className="flex justify-end gap-2">
+        <ArchiveSectionButton section={tab} disabled={active.length === 0} />
+        {readonly ? null : <Button onClick={() => addPosition(tab)}>{tab === "btc" ? "添加比特币" : tab === "dual" ? "添加双币" : "添加稳定币"}</Button>}
+      </div>
       <SectionCount section={tab} label={tab === "btc" ? "比特币" : tab === "dual" ? "双币" : "稳定币"} />
       {tab === "dual" ? (
         <div className="grid gap-4">
@@ -301,7 +394,7 @@ export function CryptoPage() {
         </div>
       ) : (
         <>
-          {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的{tab === "btc" ? "比特币" : "稳定币"}。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={active} price={tab === "btc"} />}
+          {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">{tab === "btc" ? "比特币" : "稳定币"}都在下面的「已归档」。记录还在。</p> : <AssetTable holds={active} price={tab === "btc"} />}
           <ArchivedSection key={tab} holds={archived}>
             <AssetTable holds={archived} price={tab === "btc"} />
           </ArchivedSection>
@@ -326,18 +419,31 @@ export function CashPage() {
           <h2 className="text-base font-medium">现金</h2>
           <p className="mt-1 text-sm leading-6 text-muted">美元和人民币记在一起。汇率在页顶，可以锁定。默认成本等于面额，收益是 0，直到你改成本。</p>
         </div>
-        {readonly ? null : (
-          <div className="flex gap-2">
-            <Button variant="outline" disabled={doc.plan.holds.length < 2} onClick={() => setTransfer(true)}>换汇 / 出金</Button>
-            <Button onClick={() => addPosition("cash")}>添加现金</Button>
-          </div>
-        )}
+        <div className="flex gap-2">
+          <ArchiveGroupButton group="cash" disabled={active.length === 0} />
+          {readonly ? null : (
+            <>
+              <Button variant="outline" disabled={doc.plan.holds.length < 2} onClick={() => setTransfer(true)}>换汇 / 出金</Button>
+              <Button onClick={() => addPosition("cash")}>添加现金</Button>
+            </>
+          )}
+        </div>
       </div>
       <GroupCount group="cash" label="现金" />
-      <CashCurCount cur="USD" label="美元" />
-      {usd.length === 0 && archivedUsd.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的美元现金。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={usd} price={false} />}
-      <CashCurCount cur="CNY" label="人民币" />
-      {cny.length === 0 && archivedCny.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的人民币现金。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={cny} price={false} />}
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <CashCurCount cur="USD" label="美元" />
+        </div>
+        <ArchiveCashButton cur="USD" disabled={usd.length === 0} />
+      </div>
+      {usd.length === 0 && archivedUsd.length > 0 ? <p className="text-sm leading-6 text-muted">美元现金都在下面的「已归档」。记录还在。</p> : <AssetTable holds={usd} price={false} />}
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <CashCurCount cur="CNY" label="人民币" />
+        </div>
+        <ArchiveCashButton cur="CNY" disabled={cny.length === 0} />
+      </div>
+      {cny.length === 0 && archivedCny.length > 0 ? <p className="text-sm leading-6 text-muted">人民币现金都在下面的「已归档」。记录还在。</p> : <AssetTable holds={cny} price={false} />}
       <ArchivedSection holds={archived}>
         {archivedUsd.length > 0 ? (
           <div className="grid gap-2">
@@ -367,10 +473,13 @@ export function OtherPage() {
           <h2 className="text-base font-medium">其他</h2>
           <p className="mt-1 text-sm leading-6 text-muted">黄金和没有归到美股、加密、现金、港险的旧持仓留在这里，数量和记录都还在。</p>
         </div>
-        {readonly ? null : <Button onClick={() => addPosition("other")}>添加一笔</Button>}
+        <div className="flex gap-2">
+          <ArchiveGroupButton group="other" disabled={active.length === 0} />
+          {readonly ? null : <Button onClick={() => addPosition("other")}>添加一笔</Button>}
+        </div>
       </div>
       <GroupCount group="other" label="其他" />
-      {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">没有数量大于 0 的其他持仓。数量为 0 的在下面的「已归档」。</p> : <AssetTable holds={active} price rowToggle />}
+      {active.length === 0 && archived.length > 0 ? <p className="text-sm leading-6 text-muted">其他持仓都在下面的「已归档」。记录还在。</p> : <AssetTable holds={active} price rowToggle />}
       <ArchivedSection holds={archived}>
         <AssetTable holds={archived} price rowToggle />
       </ArchivedSection>

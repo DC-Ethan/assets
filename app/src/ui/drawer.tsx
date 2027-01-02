@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { previewCostSentence } from "../domain/cost.ts";
 import { localStamp, money, signedPct } from "../domain/money.ts";
 import { entriesForHolding } from "../domain/ledger.ts";
@@ -8,7 +8,9 @@ import type { Hold, Section } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { Area, Button, Field, Segmented, SelectInput, TextInput, Toggle } from "./bits.tsx";
 import { HistoryList } from "./history.tsx";
+import { QtyInput } from "./qty-input.tsx";
 import { shown, tone } from "./show.tsx";
+import { isArchived } from "../domain/archive.ts";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "us", label: "美股" },
@@ -144,8 +146,7 @@ function AdjustBox({ holding }: { holding: Hold }) {
 }
 
 export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }) {
-  const { doc, maskMoney, patchHold, commitQty, removeHold, ensureCat, readonly } = usePlan();
-  const qtyAtFocus = useRef<string | null>(null);
+  const { doc, maskMoney, patchHold, removeHold, ensureCat, readonly, archiveHold, unarchiveHold } = usePlan();
   const hold = doc.plan.holds.find((item) => item.id === id);
   if (!hold) {
     return (
@@ -223,20 +224,8 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
               </>
             ) : null}
             <div className="grid grid-cols-2 gap-3">
-              <Field label={hold.section === "dual" || hold.section === "stable" ? "本金" : "数量"} hint="改完后点到别处。数量变了会记一条空备注；单位成本不变，总成本跟着变。">
-                <TextInput
-                  inputMode="decimal"
-                  value={hold.qty}
-                  onFocus={() => {
-                    qtyAtFocus.current = hold.qty;
-                  }}
-                  onChange={(event) => patchHold(hold.id, { qty: event.target.value })}
-                  onBlur={(event) => {
-                    if (qtyAtFocus.current == null) return;
-                    commitQty(hold.id, qtyAtFocus.current, event.target.value);
-                    qtyAtFocus.current = null;
-                  }}
-                />
+              <Field label={hold.section === "dual" || hold.section === "stable" ? "本金" : "数量"} hint="改完后点到别处或按回车。输入过程中不会归档，也不会从归档里移出。数量变了会记一条空备注；单位成本不变，总成本跟着变。">
+                <QtyInput holdId={hold.id} value={hold.qty} disabled={readonly} />
               </Field>
               <Field label="币种" hint={hold.section === "dual" ? "选比特币就是比特币双币，美元或人民币是稳定币双币。" : undefined}>
                 <SelectInput
@@ -365,6 +354,11 @@ export function AssetDrawer({ id, onClose }: { id: string; onClose: () => void }
             <h3 className="mb-2 text-sm font-medium">交易流水</h3>
             <HistoryList entries={entries} showHolding={false} />
           </div>
+          {readonly || hold.section === "insurance" ? null : isArchived(hold) ? (
+            hold.manualArchive ? <Button variant="outline" onClick={() => unarchiveHold(hold.id)}>取消归档</Button> : null
+          ) : (
+            <Button variant="outline" onClick={() => archiveHold(hold.id)}>归档</Button>
+          )}
           {readonly ? null : <Button variant="danger" onClick={() => void removeHold(hold.settledFrom || hold.id)}>{hold.settledFrom || hold.dual?.settlement ? "删除归档和归入的那一笔" : "删除这笔记"}</Button>}
         </div>
       </aside>

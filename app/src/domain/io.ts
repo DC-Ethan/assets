@@ -57,6 +57,7 @@ const HOLD_KEYS = new Set([
   "dividends",
   "legacyPremium",
   "settledFrom",
+  "manualArchive",
 ]);
 const CAT_KEYS = new Set(["id", "name", "cur", "amt", "pct", "cap", "note", "vooPool"]);
 const POLICY_KEYS = new Set(["id", "holder", "insured", "beneficiary", "name", "type", "coverage", "cur", "annualPremium", "termYears", "effective", "paidOverride", "unpaidOverride", "note"]);
@@ -222,6 +223,7 @@ function readHold(value: unknown, index: number, warnings: string[]): Hold {
   if (value.dividends != null) hold.dividends = text(value.dividends);
   if (value.legacyPremium === true) hold.legacyPremium = true;
   if (typeof value.settledFrom === "string" && value.settledFrom) hold.settledFrom = value.settledFrom;
+  if (value.manualArchive === true) hold.manualArchive = true;
   if (hold.cur === "BTC" && hold.section !== "dual") {
     warnings.push(`${label}的比特币币种只用于双币，已按美元。`);
     hold.cur = "USD";

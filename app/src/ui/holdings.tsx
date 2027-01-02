@@ -9,6 +9,7 @@ import type { Hold } from "../domain/types.ts";
 import { usePlan } from "../plan-context.tsx";
 import { Area, Button, Check, Field, Segmented, SelectInput, TextInput, Toggle } from "./bits.tsx";
 import { HistorySheet } from "./history.tsx";
+import { QtyInput } from "./qty-input.tsx";
 
 function AdjustForm({ holding, onClose }: { holding: Hold; onClose: () => void }) {
   const { adjust } = usePlan();
@@ -66,8 +67,7 @@ function AdjustForm({ holding, onClose }: { holding: Hold; onClose: () => void }
 }
 
 function HoldingCard({ holding, onHistory }: { holding: Hold; onHistory: () => void }) {
-  const { doc, patchHold, commitQty, removeHold, ensureCat } = usePlan();
-  const [qtyAtFocus, setQtyAtFocus] = useState(holding.qty);
+  const { doc, patchHold, removeHold, ensureCat } = usePlan();
   const [adjusting, setAdjusting] = useState(false);
   const value = holdingValue(holding, doc.plan.disp, rateOf(doc.plan.rate));
   const native =
@@ -102,13 +102,7 @@ function HoldingCard({ holding, onHistory }: { holding: Hold; onHistory: () => v
           </SelectInput>
         </Field>
         <Field label="数量">
-          <TextInput
-            inputMode="decimal"
-            value={holding.qty}
-            onFocus={() => setQtyAtFocus(holding.qty)}
-            onChange={(event) => patchHold(holding.id, { qty: event.target.value })}
-            onBlur={(event) => commitQty(holding.id, qtyAtFocus, event.target.value)}
-          />
+          <QtyInput holdId={holding.id} value={holding.qty} />
         </Field>
         <Field label="单价" hint={holding.priceMode === "auto" ? "自动计价时，成功刷新会覆盖单价" : undefined}>
           <TextInput inputMode="decimal" value={holding.px} onChange={(event) => patchHold(holding.id, { px: event.target.value })} />

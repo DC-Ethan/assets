@@ -6,6 +6,8 @@ import { exportCsv, exportDoc, mergeBackup, parseBackupText } from "./domain/io.
 import { adjustHolding, deleteLedgerEntry, editLedgerEntry, logQtyEdit, transferHoldings, type AdjustInput, type TransferInput } from "./domain/ledger.ts";
 import { localDate } from "./domain/money.ts";
 import { applyDualSettlement, needsSettlementQuote, proceedsLabelsChanged, settlementAppeared, settlementInstant, type SettlementQuote } from "./domain/dual.ts";
+import { applyFinishedQty, archiveCashCurrency, archiveGroup, archiveHolding, archiveSection, unarchiveHolding } from "./domain/archive.ts";
+import { parseDec } from "./domain/decimal.ts";
 import { addCategory, addHolding, addPolicy, clearHoldings, createId, emptyDoc, ensureCategory, migrateDoc, needsMigration, patchCategory, patchHolding, patchPolicy, removeCategory, removeHolding, removePolicy, syncPrincipals } from "./domain/plan.ts";
 import { bitcoinNeedsOpenRefresh, bookNeedsRefresh, priceIsStale } from "./prices.ts";
 import { rememberPage, parsePageRoute, type CryptoTab } from "./domain/route.ts";
@@ -67,7 +69,12 @@ interface PlanApi {
   setAsOf: (asOf: string) => void;
   setDisp: (cur: Cur) => void;
   patchHold: (id: string, patch: Partial<Hold>) => void;
-  commitQty: (id: string, from: string, to: string) => void;
+  finishQty: (id: string, from: string, to: string) => void;
+  archiveHold: (id: string) => void;
+  unarchiveHold: (id: string) => void;
+  archiveAssetGroup: (group: AssetGroup) => void;
+  archiveAssetSection: (section: AssetSection) => void;
+  archiveCashCur: (cur: "USD" | "CNY") => void;
   adjust: (id: string, input: AdjustInput) => string | null;
   transfer: (input: TransferInput) => string | null;
   editEntry: (id: string, patch: { note?: string; at?: string }) => string | null;
@@ -595,7 +602,18 @@ export function PlanProvider({ children, ask, shared = null }: { children: React
       setAsOf: (asOf) => replaceDoc({ ...docRef.current, asOf }),
       setDisp: (cur) => editPlan((plan) => ({ ...plan, disp: cur })),
       patchHold: (id, patch) => editPlan((plan) => patchHolding(plan, id, patch)),
-      commitQty: (id, from, to) => editPlan((plan) => syncPrincipals(logQtyEdit(plan, id, from, to, createId("log")).plan)),
+      finishQty: (id, from, to) =>
+        editPlan((plan) => {
+          const applied = applyFinishedQty(plan, id, to);
+          const stored = applied.holds.find((hold) => hold.id === id)?.qty ?? to;
+          if (parseDec(stored) == null) return syncPrincipals(applied);
+          return syncPrincipals(logQtyEdit(applied, id, from, stored, createId("log")).plan);
+        }),
+      archiveHold: (id) => editPlan((plan) => archiveHolding(plan, id)),
+      unarchiveHold: (id) => editPlan((plan) => unarchiveHolding(plan, id)),
+      archiveAssetGroup: (group) => editPlan((plan) => archiveGroup(plan, group)),
+      archiveAssetSection: (section) => editPlan((plan) => archiveSection(plan, section)),
+      archiveCashCur: (cur) => editPlan((plan) => archiveCashCurrency(plan, cur)),
       adjust: (id, input) => {
         if (readonly) return "这是只读快照，不能修改。";
         const result = adjustHolding(docRef.current.plan, id, input, createId("log"));

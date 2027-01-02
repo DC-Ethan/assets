@@ -93,6 +93,7 @@ export function upgradeHold(hold: Hold, fromLegacy: boolean): Hold {
     next.platform = next.platform ?? "";
     next.dividends = next.dividends ?? "";
   }
+  if (next.manualArchive !== true) delete next.manualArchive;
   return next;
 }
 
