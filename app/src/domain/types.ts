@@ -218,6 +218,12 @@ export interface Hold {
   stable?: StableTerms;
   /** Set on the stablecoin or bitcoin row created when a dual settles. */
   settledFrom?: string;
+  /**
+   * True when the user archived this holding by hand.
+   * Missing on old books, which means the holding was not manually archived.
+   * Quantity 0 still archives on its own after a finished edit.
+   */
+  manualArchive?: boolean;
   extra?: Record<string, unknown>;
 }
 
